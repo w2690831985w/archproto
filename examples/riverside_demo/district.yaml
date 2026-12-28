@@ -1,0 +1,96 @@
+spec_version: '1.0'
+project:
+  name: riverside_district_demo
+  climate_zone: hot_summer_cold_winter
+  plan_granularity: hybrid
+inputs:
+  buildings_gis: ./buildings.gpkg
+  zones_gis: ./style_zones.shp
+  origin_mode: auto
+archetypes:
+  cbd_tower:
+    building_type: public
+    style_preset: sunny_modern_cbd
+    variants: 2
+    micro_variation:
+      color_luma_jitter: 0.04
+      shuffle_pilaster: true
+    prompt: 阳光现代CBD办公塔楼，高透玻璃幕墙配银灰金属竖棱，花岗岩稳重裙房，屋顶核心筒与冷却塔
+    need_new: ''
+  historic_retail:
+    building_type: public
+    style_preset: warm_sunlit_brick
+    variants: 2
+    fixed_attrs:
+      roof_type: pitched_gable
+    micro_variation:
+      color_luma_jitter: 0.05
+      shuffle_pilaster: true
+    prompt: 温暖红砖历史商业街区建筑，浅色石材线脚与底商橱窗，临街挂竖向招牌与遮阳雨棚
+    need_new: ''
+  modern_apt:
+    building_type: residential
+    style_preset: warm_limestone_culture
+    variants: 2
+    micro_variation:
+      color_luma_jitter: 0.04
+      shuffle_pilaster: false
+    prompt: 现代节能板式住宅，暖米色石材墙面，南向外挑阳台，北向与东西向严控窗墙比与外墙空调百叶机位
+    need_new: ''
+  clean_plant:
+    building_type: industrial
+    style_preset: clean_industrial
+    variants: 1
+    micro_variation:
+      color_luma_jitter: 0.03
+      shuffle_pilaster: false
+    prompt: 现代洁净工业厂房，浅灰肌理混凝土与金属框，配装卸消防通道大门、室外疏散钢梯与屋顶采光天窗
+    need_new: ''
+rules:
+- match:
+    zone_code: HISTORIC_CORE
+    expr: height <= 24
+  archetype: historic_retail
+- match:
+    landuse:
+    - C2
+    - B1
+    expr: height >= 45
+  archetype: cbd_tower
+- match:
+    landuse:
+    - R2
+    - R21
+  archetype: modern_apt
+- match:
+    landuse:
+    - M1
+    - M2
+  archetype: clean_plant
+- match:
+    default: true
+  archetype: modern_apt
+overrides:
+  B001_Museum:
+    archetype: historic_retail
+    force_unique_llm: true
+    fixed_attrs:
+      entrance_side: S
+      roof_type: flat_modern
+    prompt: 新哥特石材当代艺术博物馆，哥特尖拱窗配暖米色大石块，侧街展厅入口、高层悬挑观景盒与地标塔尖
+    need_new: 为新哥特式文化建筑定制带尖顶镂空拱券与3列窗棂的哥特尖拱窗开间
+  B002_CBD_Landmark:
+    archetype: cbd_tower
+    force_unique_llm: true
+    fixed_attrs:
+      entrance_side: S
+    prompt: 阳光现代CBD地标科技总部写字楼，银灰X形外骨骼幕墙配悬挑观景盒与屋顶冷却塔阵列
+    need_new: 为现代地标写字楼定制一款精致外凸X形交叉钢梁外骨骼幕墙开间
+export:
+  out_dir: ./outputs/riverside_district_demo
+  split_strategy: by_grid
+  grid_size_m: 150.0
+  max_buildings_per_glb: 25
+  add_ground: true
+  dedup_textures: true
+  run_acceptance: true

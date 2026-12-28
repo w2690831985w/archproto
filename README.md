@@ -18,6 +18,38 @@
   - Simultaneous export of **`tiles_hq/*.glb`** (512px PBR, full detail for Blender/offline rendering) and **`tiles_lite/*.glb`** (vertex-welded, 256px JPEG, optional `gltfpack` meshopt compression for Three.js/Cesium Web).
   - Shared `origin_offset_xy` in `manifest.json` guarantees zero-offset tile assembly in Blender, Three.js, Cesium, and UE.
 
+## Demo Preview (`riverside_district_demo`)
+
+All images below are generated from the built-in 60-building demo district (`archproto init-demo --scale 1`), exported as **6 Dual-LOD tiles** sharing a single `origin_offset_xy` (`[352089.0465, 3456187.1277]`, `EPSG:32650`).
+
+| Metric | Value |
+|---|---|
+| Buildings / Tiles | `60` buildings → `6` tiles (`by_grid`) |
+| Prototype Bucketing | `8` buckets, `13` unique variants (`78.3%` fewer than per-building, `89.2%` vs V5 dual-stage) |
+| DrawCall Batching | e.g. `tile_1_0`: `28,946` raw nodes → `20` meshes; `tile_0_0`: `16,466` → `25` meshes |
+| Dual-LOD Size | HQ `59.33 MB` (`60,758.2 KB`) vs Lite `11.21 MB` (`11,478.1 KB`, **81.1% smaller**) |
+
+### Tile Spatial Alignment (`district_tiles_alignment.png`)
+
+![District Tiles Alignment](docs/images/district_tiles_alignment.png)
+
+*Auto-generated 2D alignment diagnostic showing all 6 tiles partitioned by grid with shared local origin `(0, 0)` (mapped to `origin_offset_xy` in `manifest.json`). Each label reports building count and HQ / Lite GLB file sizes.*
+
+### `tiles_hq/*.glb` Multi-Angle PBR Previews
+
+![District HQ Overview](docs/images/tiles_hq_overview.png)
+
+*Full district overview with all 6 `tiles_hq/*.glb` tiles loaded together seamlessly (zero spatial drift). Four distinct style zones are visible: historic brick (front), residential mid-rise (left), tech park (rear center), and CBD towers (right).*
+
+| CBD High-Rise Towers (`tile_1_0` / `tile_2_0`) | Historic Core & `B001_Museum` (`tile_0_0`) |
+| :---: | :---: |
+| ![CBD Close-up](docs/images/tiles_hq_cbd_closeup.png) | ![Historic District Close-up](docs/images/tiles_hq_historic_closeup.png) |
+| *Octagonal/chamfered glass curtain-wall towers with stepped setbacks, entrance canopies, cantilevered observation box (`B002_CBD_Landmark`), and rooftop MEP cores.* | *Historic brick zone with gable/hip pitched roofs and `B001_Museum` in the foreground featuring a cantilevered observation box, rooftop antenna, HVAC units, and ADA entrance ramp.* |
+
+![Rooftop MEP & Tile Seam View](docs/images/tiles_hq_rooftops.png)
+
+*Rear elevated angle highlighting rooftop solar arrays, skylights, HVAC chiller farms, exterior fire staircases on the low-rise tech-park buildings, and continuous inter-tile alignment across all zones.*
+
 ## Quick Start
 
 ```bash
@@ -92,6 +124,38 @@ Licensed under the [Apache License 2.0](LICENSE). All default PBR textures are p
   - 按材质合并网格（每瓦片 **28,000+ DrawCall → 约 20 个 Mesh**）。
   - 同步导出 **`tiles_hq/*.glb`**（512px PBR，完整细节，适用于 Blender/离线渲染）与 **`tiles_lite/*.glb`**（顶点焊接、256px JPEG、可选 `gltfpack` meshopt 压缩，适用于 Three.js/Cesium Web 端）。
   - `manifest.json` 中共享 `origin_offset_xy`，确保在 Blender、Three.js、Cesium 与 UE 中零偏移拼装。
+
+## 演示效果预览（`riverside_district_demo`）
+
+以下图片均来自内置的 60 栋示例片区（`archproto init-demo --scale 1`），导出为 **6 块 Dual-LOD 瓦片**，共享同一原点偏移 `origin_offset_xy`（`[352089.0465, 3456187.1277]`，`EPSG:32650`）。
+
+| 指标 | 数值 |
+|---|---|
+| 建筑 / 瓦片数 | `60` 栋建筑 → `6` 块瓦片（`by_grid` 网格切分） |
+| 原型分桶统计 | `8` 个原型桶、`13` 套唯一变体（相比逐栋规划减少 `78.3%`，相比 V5 双阶段减少 `89.2%`） |
+| DrawCall 合批 | 例如 `tile_1_0`：`28,946` 原始节点 → `20` 个 Mesh；`tile_0_0`：`16,466` → `25` 个 Mesh |
+| Dual-LOD 总体积 | HQ `59.33 MB`（`60,758.2 KB`）vs Lite `11.21 MB`（`11,478.1 KB`，**压缩 81.1%**） |
+
+### 瓦片空间对齐图（`district_tiles_alignment.png`）
+
+![片区瓦片对齐图](docs/images/district_tiles_alignment.png)
+
+*管线自动生成的 2D 对齐诊断图：6 块瓦片按网格切分并共享局部原点 `(0, 0)`（对应 `manifest.json` 中的 `origin_offset_xy`）。每个标签标出该瓦片包含的建筑栋数以及 HQ / Lite GLB 体积。*
+
+### `tiles_hq/*.glb` 多角度 PBR 渲染预览
+
+![片区 HQ 总览](docs/images/tiles_hq_overview.png)
+
+*6 块 `tiles_hq/*.glb` 直接加载拼装后的片区总览（零空间偏移）。可清晰看到四个风格分区：历史砖石区（前景）、多层/中高层住宅区（左侧）、科技园低层区（后中）以及 CBD 高层区（右侧）。*
+
+| CBD 高层塔楼（`tile_1_0` / `tile_2_0`） | 历史街区与 `B001_Museum`（`tile_0_0`） |
+| :---: | :---: |
+| ![CBD 特写](docs/images/tiles_hq_cbd_closeup.png) | ![历史街区特写](docs/images/tiles_hq_historic_closeup.png) |
+| *倒角/八边形玻璃幕墙高层塔楼，带退台体量、入口雨棚、悬挑观景盒（`B002_CBD_Landmark`）以及屋顶机电核心筒。* | *历史砖石分区，包含双坡/四坡屋顶建筑；前景 `B001_Museum` 展示悬挑观景盒、屋顶天线、空调机组与无障碍入口坡道。* |
+
+![屋顶机电与瓦片接缝视角](docs/images/tiles_hq_rooftops.png)
+
+*背面俯视角度，展示屋顶光伏阵列、采光天窗、HVAC 冷却机组、科技园低层建筑的外挂疏散楼梯，以及跨分区瓦片间的连续对齐效果。*
 
 ## 快速开始
 

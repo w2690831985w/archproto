@@ -35,20 +35,22 @@ All images below are generated from the built-in 60-building demo district (`arc
 
 *Auto-generated 2D alignment diagnostic showing all 6 tiles partitioned by grid with shared local origin `(0, 0)` (mapped to `origin_offset_xy` in `manifest.json`). Each label reports building count and HQ / Lite GLB file sizes.*
 
-### `tiles_hq/*.glb` Multi-Angle PBR Previews
+### District Overview (`tiles_hq/*.glb` — 6 Tiles Assembled)
 
 ![District HQ Overview](docs/images/tiles_hq_overview.png)
 
-*Full district overview with all 6 `tiles_hq/*.glb` tiles loaded together seamlessly (zero spatial drift). Four distinct style zones are visible: historic brick (front), residential mid-rise (left), tech park (rear center), and CBD towers (right).*
+*Full 60-building district overview with all 6 `tiles_hq/*.glb` tiles loaded together seamlessly (zero spatial drift). Four distinct style zones are visible: historic brick (front), residential mid-rise (left), tech park (rear center), and CBD towers (right).*
 
-| CBD High-Rise Towers (`tile_1_0` / `tile_2_0`) | Historic Core & `B001_Museum` (`tile_0_0`) |
+### Architectural & Compliance Showcases
+
+![Compliant & Mutated Typologies](docs/images/showcase_compliant_mutated.png)
+
+*`city_v5_compliant_mutated.glb` — Four distinct building typologies side by side (low-rise industrial/office, mid-rise classic stone with rooftop antenna & HVAC units, ~113 m chamfered glass curtain-wall tower, and brick office), showcasing exterior fire staircases, podiums, and facade material diversity.*
+
+| Engineering Extremes (~133 m Super-High-Rise) | Roof Typology Showcase |
 | :---: | :---: |
-| ![CBD Close-up](docs/images/tiles_hq_cbd_closeup.png) | ![Historic District Close-up](docs/images/tiles_hq_historic_closeup.png) |
-| *Octagonal/chamfered glass curtain-wall towers with stepped setbacks, entrance canopies, cantilevered observation box (`B002_CBD_Landmark`), and rooftop MEP cores.* | *Historic brick zone with gable/hip pitched roofs and `B001_Museum` in the foreground featuring a cantilevered observation box, rooftop antenna, HVAC units, and ADA entrance ramp.* |
-
-![Rooftop MEP & Tile Seam View](docs/images/tiles_hq_rooftops.png)
-
-*Rear elevated angle highlighting rooftop solar arrays, skylights, HVAC chiller farms, exterior fire staircases on the low-rise tech-park buildings, and continuous inter-tile alignment across all zones.*
+| ![Engineering Extremes](docs/images/showcase_engineering_extremes.png) | ![Roof Showcase](docs/images/showcase_roof_showcase.png) |
+| *`city_v5_engineering_extremes.glb` — Super-high-rise tower (~133 m) with two dark horizontal **refuge louver floors**, paired with mid-rise residential and low-rise office buildings.* | *`city_v5_roof_showcase.glb` — Four explicit roof types in one row: **dormer** pitched roof, **terrace** roof with pergola & greenery, **gable** roof, and L-shaped **hip** roof.* |
 
 ## Quick Start
 
@@ -142,20 +144,22 @@ Licensed under the [Apache License 2.0](LICENSE). All default PBR textures are p
 
 *管线自动生成的 2D 对齐诊断图：6 块瓦片按网格切分并共享局部原点 `(0, 0)`（对应 `manifest.json` 中的 `origin_offset_xy`）。每个标签标出该瓦片包含的建筑栋数以及 HQ / Lite GLB 体积。*
 
-### `tiles_hq/*.glb` 多角度 PBR 渲染预览
+### 片区总览（`tiles_hq/*.glb` — 6 块瓦片拼装）
 
 ![片区 HQ 总览](docs/images/tiles_hq_overview.png)
 
-*6 块 `tiles_hq/*.glb` 直接加载拼装后的片区总览（零空间偏移）。可清晰看到四个风格分区：历史砖石区（前景）、多层/中高层住宅区（左侧）、科技园低层区（后中）以及 CBD 高层区（右侧）。*
+*6 块 `tiles_hq/*.glb` 直接加载拼装后的 60 栋片区总览（零空间偏移）。可清晰看到四个风格分区：历史砖石区（前景）、多层/中高层住宅区（左侧）、科技园低层区（后中）以及 CBD 高层区（右侧）。*
 
-| CBD 高层塔楼（`tile_1_0` / `tile_2_0`） | 历史街区与 `B001_Museum`（`tile_0_0`） |
+### 建筑多样性与规范特性示例
+
+![合规与变异建筑类型示例](docs/images/showcase_compliant_mutated.png)
+
+*`city_v5_compliant_mutated.glb` — 四类不同建筑并列展示（低层工业/办公、带屋顶天线与 HVAC 机组的中高层石材办公、约 113 m 倒角玻璃幕墙超高层、砖石办公），呈现外挂疏散楼梯、裙房与多材质立面效果。*
+
+| 工程极限示例（约 133 m 超高层） | 屋顶类型示例 |
 | :---: | :---: |
-| ![CBD 特写](docs/images/tiles_hq_cbd_closeup.png) | ![历史街区特写](docs/images/tiles_hq_historic_closeup.png) |
-| *倒角/八边形玻璃幕墙高层塔楼，带退台体量、入口雨棚、悬挑观景盒（`B002_CBD_Landmark`）以及屋顶机电核心筒。* | *历史砖石分区，包含双坡/四坡屋顶建筑；前景 `B001_Museum` 展示悬挑观景盒、屋顶天线、空调机组与无障碍入口坡道。* |
-
-![屋顶机电与瓦片接缝视角](docs/images/tiles_hq_rooftops.png)
-
-*背面俯视角度，展示屋顶光伏阵列、采光天窗、HVAC 冷却机组、科技园低层建筑的外挂疏散楼梯，以及跨分区瓦片间的连续对齐效果。*
+| ![工程极限示例](docs/images/showcase_engineering_extremes.png) | ![屋顶类型示例](docs/images/showcase_roof_showcase.png) |
+| *`city_v5_engineering_extremes.glb` — 约 133 m 超高层塔楼，包含两道深色水平**避难层百叶带**，并列搭配中高层住宅与低层办公楼。* | *`city_v5_roof_showcase.glb` — 四种显式屋顶类型同框：**老虎窗坡屋顶（dormer）**、带廊架与绿化的**退台露台屋顶（terrace）**、**双坡屋顶（gable）**及 L 形**四坡屋顶（hip）**。* |
 
 ## 快速开始
 

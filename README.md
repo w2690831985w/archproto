@@ -58,13 +58,13 @@ All images below are generated from the built-in 60-building demo district (`arc
 - **Symmetric Capped Balconies**: Removed the full-height left side divider wall in `bay_minimal_balcony_01` / `bay_minimal_balcony_high_01`; both sides are now capped with matching glass guardrails, handrails, curbs, and wall-return posts.
 - **Open Recessed Corridors / Arcades / Wrap Galleries**: `VolumeTier` supports `corridor_depth_m`, `corridor_sides` (`all`/`main`/`side`/`S`/`N`/`E`/`W`), `corridor_column_spacing_m`, and `corridor_railing`, with automatic core recession, neighbor solid-wall trimming (no windows intruding into corridors), inner corner posts, and main-entrance column clearance.
 
-![Doors and Symmetric Balconies](docs/images/assets_door_balcony_fixed.png)
+![Brick Cottage Wooden Double Door](docs/images/assets_door_balcony_fixed.png)
 
-*Updated modules side by side: `door_classic_arch_01` (wooden double-leaf door with vision panes & transom), `door_grand_canopy_01` (glazed lobby doors with push bars & dark fascia), and `bay_minimal_balcony_01` (both sides symmetrically capped, no continuous side wall).*
+*Chrome WebGL render of `house_01_brick_door.glb` — `door_classic_arch_01` now shows real recessed wood-grain double-leaf panels, vision windows, kickplates, dark handles, and glazed transom mullions.*
 
-![Corridor Arcade and Wrap Gallery Houses](docs/images/showcase_corridor_houses.png)
+![Small Houses: Doors, Balconies, Arcade & Wrap Gallery](docs/images/showcase_corridor_houses.png)
 
-*`examples/small_houses_test.py` — Front arcade colonnade (`2.6 m` ground / `2.0 m` upper) and L-shaped wrap-around gallery (`S+E`) with clean side return walls and unobstructed entrance openings.*
+*Chrome WebGL render of `small_houses_showcase.glb` — All 4 test houses side by side: brick cottage with wooden door, 3F townhouse with **symmetric capped balconies** (no continuous side wall), front arcade colonnade + upper corridor, and L-shaped wrap-around gallery (`S+E`) with hipped slate roof.*
 
 ### Optional Interior Layout, Furniture & Dual-Variant Export
 
@@ -76,9 +76,9 @@ Enable interior generation via `export.build_interior: true` or export **both** 
 - **Typology-Matched Furniture & Split AC**: Optional `export.place_furniture: true` populates `living`, `bedroom`, `studio`, and `bathroom` rooms matched to `residential` / `public` / `industrial` buildings (with wall-mounted AC units in living/bedroom/studio rooms, none in bathrooms) and scales multi-row desks/dining sets for deep rooms.
 - **High-Transparency Glass & Dual Export**: Interior mode uses `alphaMode="BLEND"` (`glass_alpha=0.17` default, `0.13` in examples) preserved through Dual-LOD export; `export_both_variants: true` writes both `tiles_hq/` + `tiles_lite/` (exterior-only) and `tiles_interior_hq/` + `tiles_interior_lite/` (with interior), all upright **Y-up** for Blender.
 
-| 3D Transparent Glass Preview | 1F Interior Floorplans (Enclosed Stairwell + Elevator + Rooms) |
+| 3D Transparent Glass Interior Buildings | 4 Taller Diverse Buildings (With Interior & Furniture) |
 | :---: | :---: |
-| ![Interior Transparent Preview](docs/images/showcase_interior_transparent.png) | ![Interior 1F Floorplans](docs/images/showcase_interior_floorplans.png) |
+| ![Interior Transparent Preview](docs/images/showcase_interior_transparent.png) | ![4 Taller Diverse Buildings With Interior](docs/images/showcase_taller_interior.png) |
 
 *`examples/interior_buildings_test.py` & `examples/run_taller_buildings_pipeline_test.py` — 4 taller diverse buildings (12F CBD office, 10F residential, 8F brick culture, 6F R&D industrial): `4/4` zero errors, `100.0/100` compliance & plausibility, `0` empty rooms across `235` rooms, Exterior HQ `6.23 MB` / Lite `0.92 MB`, Interior HQ `10.61 MB` / Lite `1.20 MB`, `pytest` `8/8` passed.*
 
@@ -197,13 +197,13 @@ Licensed under the [Apache License 2.0](LICENSE). All default PBR textures are p
 - **双侧对称封口阳台**：移除 `bay_minimal_balcony_01` / `bay_minimal_balcony_high_01` 左侧通高隔墙，改为左右对称的玻璃护栏 + 扶手 + 挡水边 + 立柱封口。
 - **退进式开敞连廊 / 骑楼 / 环廊**：`VolumeTier` 支持 `corridor_depth_m`、`corridor_sides`（`all`/`main`/`side`/`S`/`N`/`E`/`W`）、`corridor_column_spacing_m` 与 `corridor_railing`；自动退进核心筒、裁剪相邻侧墙防止窗户侵入连廊、收口内转角并避让正门柱位。
 
-![大门与对称封口阳台构件](docs/images/assets_door_balcony_fixed.png)
+![红砖小屋与双开实木门](docs/images/assets_door_balcony_fixed.png)
 
-*更新后的基础构件：`door_classic_arch_01`（双开实木门 + 玻璃亮窗）、`door_grand_canopy_01`（双开玻璃大堂门 + 推杆/深色雨棚封边）及 `bay_minimal_balcony_01`（双侧对称封口，无通高侧墙）。*
+*Chrome WebGL 实渲染 `house_01_brick_door.glb` — `door_classic_arch_01` 呈现真实木纹双开嵌板门、玻璃视窗、踢脚板、竖拉手与亮窗竖框。*
 
-![骑楼与环廊小房子示例](docs/images/showcase_corridor_houses.png)
+![四栋小房子：木门、双侧封口阳台、骑楼与环廊](docs/images/showcase_corridor_houses.png)
 
-*`examples/small_houses_test.py` — 底层 `2.6 m` 骑楼 + 二层 `2.0 m` 外廊（左），以及 `S+E` 双面贯通转角环廊（右），侧墙端头实墙闭合且正门柱位避让。*
+*Chrome WebGL 实渲染 `small_houses_showcase.glb` — 四栋小房子并列：红砖双开木门小屋、3 层**双侧对称封口阳台**住宅（无通高侧墙）、底层骑楼+二层外廊及 `S+E` 双面贯通转角环廊。*
 
 ### 可选室内布局、家具空调与双版本导出
 
@@ -215,9 +215,9 @@ Licensed under the [Apache License 2.0](LICENSE). All default PBR textures are p
 - **匹配房屋类型的家具与空调**：开启 `export.place_furniture: true` 后自动布置**家居/客厅、卧室、工作室、卫生间**（住宅/公建/工业按类型匹配；客厅/卧室/工作室配壁挂空调，卫生间不放空调），深房间自动加密双排工位或餐桌区，消除空房间。
 - **高透玻璃与双版本导出**：室内模式启用 `alphaMode="BLEND"` 高透玻璃（默认 `glass_alpha=0.17`，示例 `0.13`）并在 Lite GLB 中保留透明；`export_both_variants: true` 同步输出 `tiles_hq/` + `tiles_lite/`（无内构）与 `tiles_interior_hq/` + `tiles_interior_lite/`（有内构），均为 Blender 直立 **Y-up** 朝向。
 
-| 3D 高透玻璃与剖切预览 | 首层室内平面（封闭楼梯间 + 电梯 + 房间） |
+| 透明玻璃室内布局两栋示例 | 4 栋高层不同类型建筑（含内构与家具） |
 | :---: | :---: |
-| ![室内高透预览](docs/images/showcase_interior_transparent.png) | ![首层室内平面图](docs/images/showcase_interior_floorplans.png) |
+| ![室内高透预览](docs/images/showcase_interior_transparent.png) | ![4 栋高层含内构建筑](docs/images/showcase_taller_interior.png) |
 
 *`examples/interior_buildings_test.py` 与 `examples/run_taller_buildings_pipeline_test.py` — 4 栋高层不同类型建筑（12 层 CBD 写字楼、10 层高层住宅、8 层红砖文化楼、6 层研发厂房）：`4/4` 零报错、双核验收 `100.0/100`、`235` 间房间 `0` 空房；无内构 HQ `6.23 MB` / Lite `0.92 MB`，有内构 HQ `10.61 MB` / Lite `1.20 MB`，`pytest` `8/8` 通过。*
 

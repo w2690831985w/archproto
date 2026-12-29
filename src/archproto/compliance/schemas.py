@@ -175,6 +175,22 @@ class FacadeAttachmentPlan(BaseModel):
         return _clamp(v, 0.2, 0.82)
 
 
+class InteriorLayoutPlan(BaseModel):
+    """LLM/规则驱动的室内核体与隔间布局方案（无家具，遵循国标防火与防穿窗原则）。"""
+
+    core_position: Literal["west_end", "east_end", "center_core", "north_center"] = Field(default="west_end")
+    corridor_style: Literal["auto", "double_loaded", "single_loaded_south", "single_loaded_north"] = Field(default="auto")
+    elevator_position: Literal["beside_stair", "opposite_stair", "none"] = Field(default="beside_stair")
+    target_room_width_m: float = Field(default=3.8, ge=2.6, le=7.0)
+    stair_window_on_exterior: bool = Field(default=True)
+    auto_snap_walls_to_piers: bool = Field(default=True)
+
+    @field_validator("target_room_width_m", mode="before")
+    @classmethod
+    def c_trw(cls, v: Any) -> float:
+        return _clamp(v or 3.8, 2.6, 7.0)
+
+
 class FunctionalLayoutPlan(BaseModel):
     layout_concept: str
     roof_type: Literal[
@@ -190,6 +206,7 @@ class FunctionalLayoutPlan(BaseModel):
     hvac_intensity: Literal["auto", "light", "medium", "heavy"] = Field(default="auto")
     solar_coverage: Literal["auto", "compact", "standard", "extensive"] = Field(default="auto")
     ac_density: Literal["auto", "low", "standard", "high"] = Field(default="auto")
+    interior_layout: Optional[InteriorLayoutPlan] = Field(default=None)
 
     @field_validator("roof_color_hex", mode="before")
     @classmethod
@@ -285,7 +302,8 @@ def build_static_bundle_system_prompt(asset_lib: AssetLibrary, mat_lib: Material
         "3. 【层高与体量收分】严格参考 plausibility_hints.recommended_floor_height_m；体量栈 tiers 呈下大上小(上层 inset_m >= 下层 inset_m)，高层(>24m公建或>27m住宅)裙房相对塔楼退台 <= 4.0m；\n"
         "4. 【B+A 分部位选材】从下方 MATERIAL_CATALOG 选择 wall_mat_id、podium_mat_id(高层公建裙房推荐 mat_granite_base/mat_stone_limestone)、accent_mat_id、roof_mat_id 与 glass_style；\n"
         "5. 【屋顶与机电常理】>27m高层与工业厂房默认 flat_modern；平屋顶必须遵循 plausibility_hints.must_include_rooftop_if_flat；仅 helipad_allowed=true 时允许 helipad_deck；严禁使用 forbidden_attachments；\n"
-        "6. 【显式属性优先】若输入中提供了 fixed_attrs（如指定 roof_type / facade_material / podium_floors），必须严格遵循指定项，其余未指定项由你结合风格自由设计。\n\n"
+        "6. 【显式属性优先】若输入中提供了 fixed_attrs（如指定 roof_type / facade_material / podium_floors），必须严格遵循指定项，其余未指定项由你结合风格自由设计；\n"
+        "7. 【室内布局(可选 interior_layout)】若启用室内生成，请按体量与功能选择 core_position(west_end/east_end/center_core/north_center)、corridor_style、elevator_position，并保持 stair_window_on_exterior=true 与 auto_snap_walls_to_piers=true（隔墙对齐外墙实墙/窗间柱，禁止顶在窗户正中）。\n\n"
         "=== 静态构件库 CATALOG ===\n"
         + json.dumps(cat_brief, ensure_ascii=False, separators=(",", ":"))
         + "\n=== 静态材质库 MATERIAL_CATALOG ===\n"

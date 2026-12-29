@@ -24,6 +24,7 @@ from archproto.geometry.roofs import (
     resolve_garage_dims,
 )
 from archproto.geometry.interior import build_building_interior
+from archproto.compliance.interior_review import review_interior_layout
 from archproto.geometry.spatial import (
     RoofLayoutPlanner2D,
     SpatialOccupancy3D,
@@ -789,10 +790,16 @@ def assemble_building_shell(
             add_ring_trim(tm["poly"], tm["z1"], trims.belt_course)
 
     if build_interior and tiers_meta:
-        audit["interior"] = build_building_interior(
+        int_plan = getattr(layout, "interior_layout", None) if layout is not None else None
+        int_stats = build_building_interior(
             master_scene, building_id, tiers_meta,
             mat_bundle=mat_bundle, include_elevator=include_elevator,
-            glass_alpha=eff_glass_alpha,
+            glass_alpha=eff_glass_alpha, interior_plan=int_plan,
+        )
+        audit["interior"] = int_stats
+        total_fl = sum(tm["n_floors"] for tm in tiers_meta)
+        audit["interior_review"] = review_interior_layout(
+            int_stats, total_height=z_cursor, total_floors=total_fl, building_type=btype
         )
 
     return {

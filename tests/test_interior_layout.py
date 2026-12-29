@@ -132,3 +132,94 @@ def test_interior_layout_and_transparent_glass(tmp_path: Path):
     ext = loaded.bounds[1] - loaded.bounds[0]
     assert 11.0 <= ext[1] <= 14.0, f"Expected Y-up height ~12m, got Y={ext[1]:.2f}m"
     assert abs(ext[0] - 16.0) < 2.5, f"Expected X span ~16m, got X={ext[0]:.2f}m"
+
+    # 6. Interior review automatically computed & healthy
+    irev = shell["audit"]["interior_review"]
+    assert irev["checks"]["stair_4sided_enclosed"] is True
+    assert irev["checks"]["stair_exterior_window_gb"] is True
+    assert irev["checks"]["corridor_width_ok"] is True
+    assert irev["checks"]["stair_continuity_ok"] is True
+    assert irev["interior_score"] >= 80.0
+
+
+def test_flexible_cores_and_interior_review_catches_issues(tmp_path: Path):
+    from archproto.compliance.interior_review import review_interior_layout
+    from archproto.compliance.schemas import InteriorLayoutPlan
+    from archproto.llm.heuristic import HeuristicBackend
+
+    # Heuristic backend produces varied flexible interior layouts by building type & height
+    hb = HeuristicBackend()
+    _, l_cbd = hb.build_plan_dict({"id": "c1", "building_type": "public", "height": 46.8, "style_preset": "sunny_modern_cbd"})
+    _, l_res = hb.build_plan_dict({"id": "r1", "building_type": "residential", "height": 33.0, "style_preset": "warm_limestone_culture"})
+    _, l_brk = hb.build_plan_dict({"id": "b1", "building_type": "public", "height": 30.4, "style_preset": "warm_sunlit_brick"})
+    assert l_cbd["interior_layout"]["core_position"] == "center_core"
+    assert l_res["interior_layout"]["core_position"] == "north_center"
+    assert l_brk["interior_layout"]["core_position"] == "east_end"
+
+    # Review catches missing elevator on 8F building, unenclosed stairwell, and wall hitting window
+    bad = review_interior_layout(
+        {
+            "wall_window_conflicts": 2,
+            "stair_enclosed": False,
+            "stair_windows_built": 0,
+            "stair_win_area_m2_per_floor": 0.0,
+            "elevator_stops": 0,
+            "corridor_width_m": 1.1,
+            "double_loaded": True,
+            "room_door_width_m": 0.8,
+            "rooms_built": 8,
+            "stair_flights_built": 10,
+        },
+        total_height=28.0,
+        total_floors=8,
+    )
+    assert bad["passed"] is False
+    assert bad["interior_score"] < 40.0
+    assert len(bad["issues"]) >= 5
+
+    # Verify center_core builds cleanly with walls snapped to exterior piers
+    asset_lib, mat_lib = _make_libs(tmp_path)
+    DynGrammar = build_dynamic_grammar_cls(asset_lib, mat_lib)
+    g = DynGrammar.model_validate({
+        "building_id": "bldg_center",
+        "building_type": "public",
+        "climate_zone": "hot_summer_cold_winter",
+        "design_concept": "center core test",
+        "material_spec": {
+            "wall_pattern": "metal_panel", "wall_mat_id": "mat_metal_panel",
+            "base_color_hex": "#DCE2E8", "secondary_color_hex": "#B8C2CC",
+            "accent_color_hex": "#45505C", "glass_tint_hex": "#9CC8E2",
+            "pattern_scale": 1.0, "mottle_strength": 0.14, "metallic": 0.22, "roughness_base": 0.40,
+        },
+        "trims": {
+            "entrance_door": "door_grand_canopy_01", "pilaster": "pilaster_metal_fin_01",
+            "belt_course": "belt_ledge_modern_01", "corner": "corner_metal_dark_01",
+            "filler": "wall_filler_solid_01", "roof_edge": "roof_parapet_modern_01",
+        },
+        "tiers": [
+            {"tier_name": "podium", "fixed_height_m": 4.2, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 4.2,
+             "place_entrance": True, "pilaster_every_n": 0, "add_top_belt": True,
+             "main_rhythm": ["ground_lobby_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+            {"tier_name": "upper", "fixed_height_m": 0.0, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 3.6,
+             "place_entrance": False, "pilaster_every_n": 0, "add_top_belt": False,
+             "main_rhythm": ["bay_modern_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+        ],
+    })
+    layout = FunctionalLayoutPlan(
+        layout_concept="center core",
+        roof_type="flat_modern",
+        extra_entrances=[],
+        facade_attachments=[],
+        rooftop_features=[],
+        interior_layout=InteriorLayoutPlan(
+            core_position="center_core",
+            corridor_style="double_loaded",
+            elevator_position="opposite_stair",
+            auto_snap_walls_to_piers=True,
+        ),
+    )
+    sc = trimesh.Scene()
+    sh = assemble_building_shell(sc, "bldg_center", _rect(0, 0, 22.0, 14.0), 11.4, g, asset_lib, mat_lib, layout=layout, build_interior=True)
+    assert sh["audit"]["interior"]["core_position"] == "center_core"
+    assert sh["audit"]["interior"]["walls_snapped_to_piers"] >= 1
+    assert sh["audit"]["interior_review"]["checks"]["stair_4sided_enclosed"] is True

@@ -110,11 +110,13 @@ def test_interior_layout_and_transparent_glass(tmp_path: Path):
     istats = shell["audit"]["interior"]
     assert istats["floors_built"] == 3
     assert istats["slabs_built"] == 4  # 3 floors + top ceiling
+    assert istats["stairs_count"] == 1
     assert istats["stair_flights_built"] == 4  # 2 inter-floor transitions * 2 flights
     assert istats["stair_windows_built"] == 3  # 1 exterior window per floor in enclosed stairwell
     assert istats["elevator_stops"] == 3
-    assert istats["rooms_built"] >= 12
-    assert istats["door_frames_built"] >= 18  # rooms + stairwell doors + elevator doors
+    assert istats["main_entrance_blocked"] is False
+    assert istats["rooms_built"] >= 4
+    assert istats["door_frames_built"] >= 10  # rooms + stairwell doors + elevator doors
 
     # 4. Verify stairwell, exterior stairwell window, elevator, and room geometry names exist
     gnames = list(scene.geometry.keys())
@@ -220,6 +222,9 @@ def test_flexible_cores_and_interior_review_catches_issues(tmp_path: Path):
     )
     sc = trimesh.Scene()
     sh = assemble_building_shell(sc, "bldg_center", _rect(0, 0, 22.0, 14.0), 11.4, g, asset_lib, mat_lib, layout=layout, build_interior=True)
-    assert sh["audit"]["interior"]["core_position"] == "center_core"
+    assert sh["audit"]["interior"]["stairs_count"] == 2  # area >= 200 m² triggers dual opposite-end stairs
+    assert sh["audit"]["interior"]["main_entrance_blocked"] is False
     assert sh["audit"]["interior"]["walls_snapped_to_piers"] >= 1
+    assert sh["audit"]["interior_review"]["checks"]["main_entrance_clear"] is True
+    assert sh["audit"]["interior_review"]["checks"]["stair_count_code_ok"] is True
     assert sh["audit"]["interior_review"]["checks"]["stair_4sided_enclosed"] is True

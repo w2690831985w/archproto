@@ -795,6 +795,7 @@ def assemble_building_shell(
             master_scene, building_id, tiers_meta,
             mat_bundle=mat_bundle, include_elevator=include_elevator,
             glass_alpha=eff_glass_alpha, interior_plan=int_plan,
+            building_type=btype,
         )
         audit["interior"] = int_stats
         total_fl = sum(tm["n_floors"] for tm in tiers_meta)

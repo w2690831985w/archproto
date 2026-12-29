@@ -49,6 +49,49 @@ def _rects_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, 
     return not (au1 + pad <= bu0 or au0 - pad >= bu1 or av1 + pad <= bv0 or av0 - pad >= bv1)
 
 
+def _find_box_inside_poly(
+    pref_u0: float,
+    pref_v0: float,
+    bw: float,
+    bd: float,
+    safe_poly: Polygon,
+    origin: np.ndarray,
+    u_dir: np.ndarray,
+    v_dir: np.ndarray,
+    hu: float,
+    hv: float,
+    avoid_boxes: Sequence[Tuple[float, float, float, float]] = (),
+    pad: float = 0.12,
+) -> Optional[Tuple[float, float, float, float]]:
+    """Return (u0, u1, v0, v1) strictly inside safe_poly and clear of avoid_boxes,
+    preferring (pref_u0, pref_v0) if valid.
+    """
+    def _ok(u0: float, v0: float) -> bool:
+        box = (u0, u0 + bw, v0, v0 + bd)
+        if any(_rects_overlap(box, ab, pad=pad) for ab in avoid_boxes):
+            return False
+        poly = _rect_poly_local(u0, u0 + bw, v0, v0 + bd, origin, u_dir, v_dir)
+        return safe_poly.contains(poly)
+
+    if _ok(pref_u0, pref_v0):
+        return (pref_u0, pref_u0 + bw, pref_v0, pref_v0 + bd)
+
+    u_lo, u_hi = -hu + 0.15, hu - 0.15 - bw
+    v_lo, v_hi = -hv + 0.15, hv - 0.15 - bd
+    if u_lo > u_hi or v_lo > v_hi:
+        return None
+    us = np.linspace(u_lo, u_hi, max(5, int((u_hi - u_lo) / 0.8) + 1))
+    vs = np.linspace(v_lo, v_hi, max(5, int((v_hi - v_lo) / 0.8) + 1))
+    cands = sorted(
+        ((float(u), float(v)) for u in us for v in vs),
+        key=lambda p: math.hypot(p[0] - pref_u0, p[1] - pref_v0),
+    )
+    for u0, v0 in cands:
+        if _ok(u0, v0):
+            return (round(u0, 3), round(u0 + bw, 3), round(v0, 3), round(v0 + bd, 3))
+    return None
+
+
 def _extract_exterior_u_piers(
     tiers_meta: Sequence[Dict[str, Any]],
     origin: np.ndarray,
@@ -269,6 +312,7 @@ def build_building_interior(
     )
 
     cnt = [0]
+    active_safe_poly: List[Optional[Polygon]] = [None]
 
     def add_mesh(m: trimesh.Trimesh, mat: trimesh.visual.material.Material, tag: str = "int") -> None:
         uvs = recompute_world_box_uv(m, 1.0, 1.0, 1.0, uv_scale=2.0)
@@ -282,6 +326,7 @@ def build_building_interior(
         ext: Sequence[float], local_center: Sequence[float], origin: np.ndarray, yaw: float, z0: float,
         mat: trimesh.visual.material.Material, tag: str = "int", rot_y_deg: float = 0.0,
     ) -> None:
+        sp = active_safe_poly[0]
         bm = trimesh.creation.box(extents=[float(x) for x in ext])
         if abs(rot_y_deg) > 1e-5:
             bm.apply_transform(trimesh.transformations.rotation_matrix(math.radians(rot_y_deg), [0, 1, 0]))
@@ -289,6 +334,12 @@ def build_building_interior(
         if abs(yaw) > 1e-5:
             bm.apply_transform(trimesh.transformations.rotation_matrix(yaw, [0, 0, 1]))
         bm.apply_translation([float(origin[0]), float(origin[1]), float(z0)])
+        if sp is not None:
+            pts2 = bm.vertices[:, :2]
+            # Fast bounding check: every corner vertex must stay inside the safe interior polygon
+            from shapely.geometry import MultiPoint
+            if not sp.contains(MultiPoint(pts2).convex_hull):
+                return
         add_mesh(bm, mat, tag=tag)
 
     def add_wall_with_door_u(
@@ -469,6 +520,36 @@ def build_building_interior(
             north_wings = [(su1 + 0.35, hu - 0.28)]
             south_wings = [(max(su1 + 0.35, ent_clear[1] + 0.25), hu - 0.28)]
 
+    # Relocate any stairwell or elevator box that falls outside non-rectangular footprints (L-shape, trapezoid, octagon)
+    inner_safe = inner_ref.buffer(-0.18, join_style=2)
+    if inner_safe.is_empty:
+        inner_safe = inner_ref
+    if inner_safe.geom_type == "MultiPolygon":
+        inner_safe = max(inner_safe.geoms, key=lambda g: g.area)
+
+    valid_stair_boxes: List[Tuple[float, float, float, float]] = []
+    for sb in stair_boxes:
+        fitted = _find_box_inside_poly(
+            sb[0], sb[2], sb[1] - sb[0], sb[3] - sb[2],
+            inner_safe, origin, u_dir, v_dir, hu, hv,
+            avoid_boxes=[ent_clear] + valid_stair_boxes, pad=0.15,
+        )
+        if fitted is not None:
+            valid_stair_boxes.append(fitted)
+    stair_boxes = valid_stair_boxes
+
+    valid_elev_boxes: List[Tuple[float, float, float, float, str]] = []
+    avoid_for_elev = [ent_clear] + list(stair_boxes)
+    for eb in elev_boxes:
+        fitted = _find_box_inside_poly(
+            eb[0], eb[2], eb[1] - eb[0], eb[3] - eb[2],
+            inner_safe, origin, u_dir, v_dir, hu, hv,
+            avoid_boxes=avoid_for_elev + [x[:4] for x in valid_elev_boxes], pad=0.05,
+        )
+        if fitted is not None:
+            valid_elev_boxes.append((fitted[0], fitted[1], fitted[2], fitted[3], eb[4]))
+    elev_boxes = valid_elev_boxes
+
     # Verify main entrance clearance strictly
     for sb in stair_boxes:
         if _rects_overlap(sb, ent_clear, pad=0.0):
@@ -531,6 +612,13 @@ def build_building_interior(
         if t_inner.geom_type == "MultiPolygon":
             t_inner = max(t_inner.geoms, key=lambda g: g.area)
         fh = tm["actual_fh"]
+
+        t_safe = t_inner.buffer(-0.10, join_style=2)
+        if t_safe.is_empty:
+            t_safe = t_inner
+        if t_safe.geom_type == "MultiPolygon":
+            t_safe = max(t_safe.geoms, key=lambda g: g.area)
+        active_safe_poly[0] = t_safe.buffer(0.08, join_style=2)
 
         for f in range(tm["n_floors"]):
             zf = tm["z0"] + f * fh
@@ -668,19 +756,42 @@ def build_building_interior(
                     n_rm = len(bounds) - 1
                     for r_idx in range(n_rm):
                         ru0, ru1 = bounds[r_idx], bounds[r_idx + 1]
+                        # Ensure the room footprint fits strictly inside non-rectangular building polygons
+                        use_ru0, use_ru1, use_sv0, use_sv1 = ru0, ru1, sv0, sv1
+                        r_poly = _rect_poly_local(use_ru0, use_ru1, use_sv0, use_sv1, origin, u_dir, v_dir)
+                        if not t_safe.contains(r_poly):
+                            # Try shrinking depth inward from outer wall toward corridor
+                            fitted_room = False
+                            for frac in (0.85, 0.72, 0.58):
+                                if abs(sv1 - v_corr_wall) > abs(sv0 - v_corr_wall):
+                                    cand_v0, cand_v1 = sv0, sv0 + (sv1 - sv0) * frac
+                                else:
+                                    cand_v0, cand_v1 = sv1 - (sv1 - sv0) * frac, sv1
+                                if (cand_v1 - cand_v0) < 1.8:
+                                    break
+                                if t_safe.contains(_rect_poly_local(use_ru0, use_ru1, cand_v0, cand_v1, origin, u_dir, v_dir)):
+                                    use_sv0, use_sv1 = cand_v0, cand_v1
+                                    fitted_room = True
+                                    break
+                            if not fitted_room:
+                                continue
+                        # Also skip any room overlapping a relocated stairwell or elevator shaft
+                        r_box = (use_ru0, use_ru1, use_sv0, use_sv1)
+                        if any(_rects_overlap(r_box, sb, pad=0.10) for sb in stair_boxes) or any(_rects_overlap(r_box, eb[:4], pad=0.10) for eb in elev_boxes):
+                            continue
                         add_wall_with_door_u(
-                            ru0, ru1, v_corr_wall, z_wall0, wall_h,
-                            door_u=0.5 * (ru0 + ru1), door_w=1.0, door_h=2.15,
+                            use_ru0, use_ru1, v_corr_wall, z_wall0, wall_h,
+                            door_u=0.5 * (use_ru0 + use_ru1), door_w=1.0, door_h=2.15,
                             origin=origin, yaw=yaw, wall_mat=m_part, frame_mat=m_frame, tag_prefix="int_room",
                         )
                         if r_idx < n_rm - 1:
-                            add_local_box([wall_thickness, sv1 - sv0, wall_h], [ru1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
+                            add_local_box([wall_thickness, use_sv1 - use_sv0, wall_h], [use_ru1, 0.5 * (use_sv0 + use_sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
                         rtype = choose_room_type(building_type, fl_room_seq[0], side_label, total_rooms_fl)
                         fl_room_seq[0] += 1
                         stats["room_types"][rtype] = stats["room_types"].get(rtype, 0) + 1
                         if place_furniture:
                             fc = populate_room_furniture(
-                                rtype, ru0, ru1, sv0, sv1, v_corr_wall, z_wall0, wall_h,
+                                rtype, use_ru0, use_ru1, use_sv0, use_sv1, v_corr_wall, z_wall0, wall_h,
                                 origin, yaw, add_local_box, furn_mats,
                             )
                             stats["furniture_items"] += fc["furniture_items"]

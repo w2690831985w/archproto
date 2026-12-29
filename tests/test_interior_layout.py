@@ -280,3 +280,63 @@ def test_furniture_matches_building_type_and_has_ac(tmp_path: Path):
     assert any("int_furn_ac" in n for n in gnames)
     assert any("int_furn_living" in n or "int_furn_bedroom" in n for n in gnames)
     assert not any("int_furn_studio" in n for n in gnames)  # residential shouldn't put office studios by default
+
+
+def test_interior_non_rectangular_shapes_stay_inside(tmp_path: Path):
+    from shapely.geometry import Point, Polygon
+
+    asset_lib, mat_lib = _make_libs(tmp_path)
+    DynGrammar = build_dynamic_grammar_cls(asset_lib, mat_lib)
+
+    shapes = {
+        "l_shape": [(0, 0), (20, 0), (20, 7), (10, 7), (10, 16), (0, 16)],
+        "trapezoid": [(0, 0), (20, 0), (17, 13), (3, 13)],
+        "octagon": [(5, 0), (15, 0), (20, 5), (20, 13), (15, 18), (5, 18), (0, 13), (0, 5)],
+    }
+
+    for shape_name, fp in shapes.items():
+        base_poly = Polygon(fp)
+        allowed = base_poly.buffer(0.05)
+        g = DynGrammar.model_validate({
+            "building_id": f"b_{shape_name}",
+            "building_type": "public",
+            "climate_zone": "hot_summer_cold_winter",
+            "design_concept": f"{shape_name} interior containment test",
+            "material_spec": {
+                "wall_pattern": "metal_panel", "wall_mat_id": "mat_metal_panel",
+                "base_color_hex": "#DCE2E8", "secondary_color_hex": "#B8C2CC",
+                "accent_color_hex": "#45505C", "glass_tint_hex": "#9CC8E2",
+                "pattern_scale": 1.0, "mottle_strength": 0.14, "metallic": 0.22, "roughness_base": 0.40,
+            },
+            "trims": {
+                "entrance_door": "door_grand_canopy_01", "pilaster": "pilaster_metal_fin_01",
+                "belt_course": "belt_ledge_modern_01", "corner": "corner_metal_dark_01",
+                "filler": "wall_filler_solid_01", "roof_edge": "roof_parapet_modern_01",
+            },
+            "tiers": [
+                {"tier_name": "base", "fixed_height_m": 4.0, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 4.0,
+                 "place_entrance": True, "pilaster_every_n": 0, "add_top_belt": True,
+                 "main_rhythm": ["ground_lobby_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+                {"tier_name": "upper", "fixed_height_m": 0.0, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 3.6,
+                 "place_entrance": False, "pilaster_every_n": 0, "add_top_belt": False,
+                 "main_rhythm": ["bay_modern_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+            ],
+        })
+        sc = trimesh.Scene()
+        sh = assemble_building_shell(
+            sc, f"b_{shape_name}", fp, 7.6, g, asset_lib, mat_lib,
+            build_interior=True, place_furniture=True, glass_alpha=0.13,
+        )
+        assert sh["audit"]["interior"]["floors_built"] == 2
+
+        outside_hits = []
+        for node_name in sc.graph.nodes_geometry:
+            T, gname = sc.graph[node_name]
+            if "_int_" not in gname:
+                continue
+            pts = trimesh.transformations.transform_points(sc.geometry[gname].vertices, T)
+            for x, y in pts[:, :2]:
+                if not allowed.contains(Point(float(x), float(y))):
+                    outside_hits.append((gname, round(float(x), 2), round(float(y), 2)))
+                    break
+        assert not outside_hits, f"{shape_name} interior leaked outside footprint: {outside_hits[:5]}"

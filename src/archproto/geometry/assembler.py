@@ -23,6 +23,7 @@ from archproto.geometry.roofs import (
     compute_stair_spec,
     resolve_garage_dims,
 )
+from archproto.geometry.interior import build_building_interior
 from archproto.geometry.spatial import (
     RoofLayoutPlanner2D,
     SpatialOccupancy3D,
@@ -51,6 +52,9 @@ def assemble_building_shell(
     layout: Optional[FunctionalLayoutPlan] = None,
     compliance_ctx: Optional[Dict[str, Any]] = None,
     preferred_entrance_side: Optional[str | int] = None,
+    build_interior: bool = False,
+    include_elevator: bool = True,
+    glass_alpha: float = 1.0,
 ) -> Dict[str, Any]:
     base_poly = orient(Polygon(footprint_xy), sign=1.0)
     mspec, trims = grammar.material_spec, grammar.trims
@@ -72,7 +76,10 @@ def assemble_building_shell(
         "corridor_edges_cnt": 0, "corridor_tiers": [],
     }
 
-    mat_bundle = mat_lib.build_building_mat_bundle(grammar, seed=seed)
+    eff_glass_alpha = float(glass_alpha)
+    if build_interior and eff_glass_alpha >= 0.99:
+        eff_glass_alpha = 0.22
+    mat_bundle = mat_lib.build_building_mat_bundle(grammar, seed=seed, glass_alpha=eff_glass_alpha)
     audit["materials"] = mat_bundle["meta"]
     accent_mat, accent_uv = mat_bundle["accent"]
     glass_mat, glass_uv = mat_bundle["glass"]
@@ -765,7 +772,8 @@ def assemble_building_shell(
                 add_ring_trim(tm["poly"], zf + actual_fh, trims.belt_course)
             global_floor_idx += 1
 
-        add_core(tm.get("core_poly", tm["poly"]), tm["z0"], t_h)
+        if not build_interior:
+            add_core(tm.get("core_poly", tm["poly"]), tm["z0"], t_h)
         is_last = tm["tier_idx"] == len(tiers_meta) - 1
         next_insets = (not is_last) and (tiers_meta[tm["tier_idx"] + 1]["inset_m"] > tm["inset_m"] + 0.4)
         roof_kind = getattr(layout, "roof_type", "flat_modern") if layout is not None else "flat_modern"
@@ -779,6 +787,12 @@ def assemble_building_shell(
             add_ring_trim(tm["poly"], tm["z1"], trims.roof_edge, min_height=req_parapet_h)
         elif tier.add_top_belt:
             add_ring_trim(tm["poly"], tm["z1"], trims.belt_course)
+
+    if build_interior and tiers_meta:
+        audit["interior"] = build_building_interior(
+            master_scene, building_id, tiers_meta,
+            mat_bundle=mat_bundle, include_elevator=include_elevator,
+        )
 
     return {
         "tiers": tiers_meta, "occupancy": occ, "corner_w": corner_w,

@@ -465,7 +465,7 @@ class MaterialLibrary:
         rgb = hex_to_rgb01(roof_hex)
         return "mat_roof_terracotta" if rgb[0] > rgb[2] + 0.14 else "mat_roof_slate"
 
-    def build_building_mat_bundle(self, grammar: Any, seed: int = 42) -> Dict[str, Any]:
+    def build_building_mat_bundle(self, grammar: Any, seed: int = 42, glass_alpha: float = 1.0) -> Dict[str, Any]:
         mspec = grammar.material_spec
         btype = getattr(grammar, "building_type", "public")
         w_id = self.auto_wall_mat_id(mspec)
@@ -512,10 +512,21 @@ class MaterialLibrary:
         if btype == "residential" and g_style == "office_blinds":
             g_style = "warm_curtain"
         g_alb, g_mr = self.resolve_glass_pbr(g_style, mspec.glass_tint_hex, size=256, seed=seed + 11)
-        glass_mat = trimesh.visual.material.PBRMaterial(
-            baseColorFactor=[1.0, 1.0, 1.0, 1.0], baseColorTexture=g_alb,
-            metallicRoughnessTexture=g_mr, metallicFactor=1.0, roughnessFactor=1.0,
-        )
+        ga = max(0.05, min(1.0, float(glass_alpha)))
+        if ga < 0.99:
+            g_alb_rgba = g_alb.convert("RGBA")
+            alpha_arr = np.full((g_alb_rgba.height, g_alb_rgba.width), int(round(ga * 255)), dtype=np.uint8)
+            g_alb_rgba.putalpha(Image.fromarray(alpha_arr))
+            glass_mat = trimesh.visual.material.PBRMaterial(
+                baseColorFactor=[1.0, 1.0, 1.0, ga], baseColorTexture=g_alb_rgba,
+                metallicRoughnessTexture=g_mr, metallicFactor=1.0, roughnessFactor=1.0,
+                alphaMode="BLEND", doubleSided=True,
+            )
+        else:
+            glass_mat = trimesh.visual.material.PBRMaterial(
+                baseColorFactor=[1.0, 1.0, 1.0, 1.0], baseColorTexture=g_alb,
+                metallicRoughnessTexture=g_mr, metallicFactor=1.0, roughnessFactor=1.0,
+            )
 
         conc_mat, conc_uv, _ = self.resolve_pbr_material("mat_concrete_smooth", base_hex="#CBC8C2", sec_hex="#A8A49E", mottle=0.22, weathering=0.22, roughness=0.82, metallic=0.02, size=256, seed=101)
         steel_mat, steel_uv, _ = self.resolve_pbr_material("mat_metal_brushed", base_hex="#8E949C", sec_hex="#686E76", mottle=0.12, weathering=0.10, roughness=0.38, metallic=0.50, size=256, seed=102, cap_metal=False)

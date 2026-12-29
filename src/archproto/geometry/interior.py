@@ -785,7 +785,13 @@ def build_building_interior(
                             origin=origin, yaw=yaw, wall_mat=m_part, frame_mat=m_frame, tag_prefix="int_room",
                         )
                         if r_idx < n_rm - 1:
-                            add_local_box([wall_thickness, use_sv1 - use_sv0, wall_h], [use_ru1, 0.5 * (use_sv0 + use_sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
+                            # Hold divider back from the outer window wall (no blocking glass panes)
+                            ext_gap = 0.55
+                            if abs(use_sv1 - v_corr_wall) > abs(use_sv0 - v_corr_wall):
+                                dv0, dv1 = use_sv0, max(use_sv0 + 0.6, use_sv1 - ext_gap)
+                            else:
+                                dv0, dv1 = min(use_sv1 - 0.6, use_sv0 + ext_gap), use_sv1
+                            add_local_box([wall_thickness, dv1 - dv0, wall_h], [use_ru1, 0.5 * (dv0 + dv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
                         rtype = choose_room_type(building_type, fl_room_seq[0], side_label, total_rooms_fl)
                         fl_room_seq[0] += 1
                         stats["room_types"][rtype] = stats["room_types"].get(rtype, 0) + 1
@@ -799,8 +805,16 @@ def build_building_interior(
                             if fc["furniture_items"] == 0:
                                 stats["empty_rooms"] += 1
                         stats["rooms_built"] += 1
-                    add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu0, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
-                    add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
+                    # Only place wing end dividers if they are INTERIOR (not redundant against outer side windows!)
+                    ext_gap = 0.55
+                    if abs(sv1 - v_corr_wall) > abs(sv0 - v_corr_wall):
+                        dv0_e, dv1_e = sv0, max(sv0 + 0.6, sv1 - ext_gap)
+                    else:
+                        dv0_e, dv1_e = min(sv1 - 0.6, sv0 + ext_gap), sv1
+                    if wu0 > -hu + 1.2:
+                        add_local_box([wall_thickness, dv1_e - dv0_e, wall_h], [wu0, 0.5 * (dv0_e + dv1_e), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
+                    if wu1 < hu - 1.2:
+                        add_local_box([wall_thickness, dv1_e - dv0_e, wall_h], [wu1, 0.5 * (dv0_e + dv1_e), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
 
             if double_loaded:
                 _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1, "north")

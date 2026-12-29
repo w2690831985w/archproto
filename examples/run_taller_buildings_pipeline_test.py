@@ -142,7 +142,7 @@ def main():
             "add_ground": True,
             "dedup_textures": True,
             "run_acceptance": True,
-            "build_interior": True,
+            "export_both_variants": True,
             "include_elevator": True,
             "place_furniture": True,
             "glass_alpha": 0.13,
@@ -157,18 +157,24 @@ def main():
 
     hq_glb = out_root / "exported" / "tiles_hq" / "tile_0_0.glb"
     lite_glb = out_root / "exported" / "tiles_lite" / "tile_0_0.glb"
-    sc = trimesh.load(hq_glb)
-    ext = sc.bounds[1] - sc.bounds[0]
-    blend_cnt = sum(
-        1 for g in sc.geometry.values()
-        if getattr(getattr(g.visual, "material", None), "alphaMode", None) == "BLEND"
-    )
-    print(f"[OK] HQ GLB: {hq_glb} ({hq_glb.stat().st_size / 1024:.1f} KB)")
-    print(f"[OK] Lite GLB: {lite_glb} ({lite_glb.stat().st_size / 1024:.1f} KB)")
-    print(f"[OK] HQ bounds extent (X, Y_up, Z): ({ext[0]:.2f}, {ext[1]:.2f}, {ext[2]:.2f}) m | BLEND glass meshes={blend_cnt}")
+    int_hq_glb = out_root / "exported" / "tiles_interior_hq" / "tile_0_0.glb"
+    int_lite_glb = out_root / "exported" / "tiles_interior_lite" / "tile_0_0.glb"
+    assert hq_glb.exists() and lite_glb.exists(), "Exterior-only GLBs missing!"
+    assert int_hq_glb.exists() and int_lite_glb.exists(), "Interior GLBs missing!"
+
+    sc_ext = trimesh.load(hq_glb)
+    sc_int = trimesh.load(int_hq_glb)
+    ext = sc_int.bounds[1] - sc_int.bounds[0]
+    ext_blend = sum(1 for g in sc_ext.geometry.values() if getattr(getattr(g.visual, "material", None), "alphaMode", None) == "BLEND")
+    int_blend = sum(1 for g in sc_int.geometry.values() if getattr(getattr(g.visual, "material", None), "alphaMode", None) == "BLEND")
+    print(f"[OK] Exterior-only HQ: {hq_glb} ({hq_glb.stat().st_size / 1024:.1f} KB) | Lite: ({lite_glb.stat().st_size / 1024:.1f} KB) | BLEND={ext_blend}")
+    print(f"[OK] With-interior HQ: {int_hq_glb} ({int_hq_glb.stat().st_size / 1024:.1f} KB) | Lite: ({int_lite_glb.stat().st_size / 1024:.1f} KB) | BLEND={int_blend}")
+    print(f"[OK] Interior HQ bounds extent (X, Y_up, Z): ({ext[0]:.2f}, {ext[1]:.2f}, {ext[2]:.2f}) m")
+    assert ext_blend == 0, f"Exterior-only version should have opaque glass (BLEND=0), got {ext_blend}"
+    assert int_blend >= 3, f"Interior version should have transparent glass (BLEND>=3), got {int_blend}"
     assert ext[1] >= 46.0, f"Expected tall CBD tower Y-height >= 46m, got Y={ext[1]:.2f}m"
     assert ext[0] >= 110.0, f"Expected X span >= 110m for 4 buildings in a row, got X={ext[0]:.2f}m"
-    print("[DONE] 4 taller diverse buildings exported cleanly (Y-up for Blender)!")
+    print("[DONE] Both exterior-only & with-interior Y-up Dual-LOD GLBs exported cleanly!")
 
 
 if __name__ == "__main__":

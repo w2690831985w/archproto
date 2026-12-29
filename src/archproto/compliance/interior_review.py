@@ -102,6 +102,13 @@ def review_interior_layout(
         score -= 15.0
         issues.append(f"楼梯梯段未贯通全部楼层（当前 {got_flights}/{exp_flights} 跑）")
 
+    # 8. No empty rooms when furniture placement is enabled
+    empty_rooms = int(stats.get("empty_rooms", 0))
+    checks["no_empty_rooms"] = (empty_rooms == 0)
+    if empty_rooms > 0:
+        score -= min(15.0, empty_rooms * 3.0)
+        issues.append(f"存在 {empty_rooms} 间未布置物品的空房间")
+
     final_score = max(0.0, round(score, 1))
     return {
         "interior_score": final_score,

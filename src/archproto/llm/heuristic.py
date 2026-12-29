@@ -109,9 +109,9 @@ class HeuristicBackend(LLMBackend):
         if btype == "residential":
             int_plan = {
                 "core_position": "north_center" if h >= 21.0 else "west_end",
-                "corridor_style": "single_loaded_south" if h >= 21.0 else "auto",
+                "corridor_style": "double_loaded" if h >= 21.0 else "auto",
                 "elevator_position": "beside_stair" if h >= 18.0 else "none",
-                "target_room_width_m": 3.6,
+                "target_room_width_m": 3.5,
                 "stair_window_on_exterior": True,
                 "auto_snap_walls_to_piers": True,
             }

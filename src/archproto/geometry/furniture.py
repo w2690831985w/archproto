@@ -8,16 +8,15 @@ import trimesh
 
 
 def choose_room_type(building_type: str, room_idx: int, side_name: str, total_rooms: int) -> str:
-    """Assign a realistic room type matching the building's typology."""
+    """Assign a realistic room type matching the building's typology using floor-wide index."""
     bt = str(building_type or "public").lower()
     if bt == "residential":
         seq = ["living", "bedroom", "bathroom", "bedroom"]
-        return seq[(room_idx + (1 if side_name == "south" else 0)) % len(seq)]
+        return seq[room_idx % len(seq)]
     if bt == "industrial":
-        # Engineering/R&D studio rooms + restroom at end
         return "bathroom" if (total_rooms >= 2 and room_idx == total_rooms - 1) else "studio"
-    # Public / office / cultural: work studios + restrooms
-    if total_rooms >= 3 and room_idx == total_rooms - 1 and side_name == "north":
+    # Public / office / cultural: work studios + restrooms (1 bathroom per floor if >= 3 rooms)
+    if total_rooms >= 3 and room_idx == total_rooms - 1:
         return "bathroom"
     return "studio"
 
@@ -97,7 +96,7 @@ def populate_room_furniture(
     counts = {"furniture_items": 0, "ac_units": 0}
     rw = ru1 - ru0
     rd = sv1 - sv0
-    if rw < 1.9 or rd < 1.6:
+    if rw < 1.5 or rd < 1.4:
         return counts
 
     u_mid = 0.5 * (ru0 + ru1)
@@ -128,6 +127,15 @@ def populate_room_furniture(
             tv = vs + in_v * 0.92
             add_box([min(1.15, sofa_w * 0.60), 0.60, 0.40], [u_mid, tv, 0.20], origin, yaw, z_wall0, mats["wood"], tag="int_furn_living")
             counts["furniture_items"] += 1
+        # For deep living rooms (rd >= 4.2m), add dining table + 2 chairs so space isn't empty
+        if rd >= 4.2 and rw >= 2.6:
+            v_din = v_back + in_v * (rd * 0.68)
+            add_box([1.25, 0.78, 0.06], [u_mid, v_din, 0.74], origin, yaw, z_wall0, mats["wood"], tag="int_furn_living")
+            add_box([0.10, 0.10, 0.72], [u_mid - 0.50, v_din, 0.36], origin, yaw, z_wall0, mats["wood_dark"], tag="int_furn_living")
+            add_box([0.10, 0.10, 0.72], [u_mid + 0.50, v_din, 0.36], origin, yaw, z_wall0, mats["wood_dark"], tag="int_furn_living")
+            for sgn in (-1.0, 1.0):
+                add_box([0.42, 0.42, 0.45], [u_mid + sgn * 0.80, v_din, 0.225], origin, yaw, z_wall0, mats["fabric"], tag="int_furn_living")
+            counts["furniture_items"] += 3
         # Side TV console on right partition wall (+U)
         add_box([0.36, min(1.4, rd * 0.42), 0.46], [ru1 - 0.28, v_back + in_v * (rd * 0.45), 0.23], origin, yaw, z_wall0, mats["wood_dark"], tag="int_furn_living")
         counts["furniture_items"] += 2
@@ -159,25 +167,27 @@ def populate_room_furniture(
         counts["furniture_items"] += 1
 
     elif room_type == "studio":
-        # Work desk + chair + bookshelf/filing cabinet along back/side wall
-        desk_w = min(1.85, max(1.15, rw - 0.9))
+        # Work desk(s) + chair(s) + bookshelf/cabinet — multi-row when deep so big offices feel used!
+        n_rows = 2 if rd >= 4.4 else 1
+        desk_w = min(1.85, max(1.10, rw - 0.9))
         desk_d = 0.72
-        vd = v_back + in_v * (desk_d * 0.5 + 0.10)
-        # Desk top + two side legs
-        add_box([desk_w, desk_d, 0.06], [u_mid, vd, 0.74], origin, yaw, z_wall0, mats["wood"], tag="int_furn_studio")
-        for sgn in (-1.0, 1.0):
-            add_box([0.08, desk_d - 0.08, 0.72], [u_mid + sgn * (desk_w * 0.5 - 0.08), vd, 0.36], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
-        # Chair in front of desk
-        vc = vd + in_v * 0.52
-        add_box([0.48, 0.48, 0.06], [u_mid, vc, 0.45], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
-        add_box([0.08, 0.08, 0.44], [u_mid, vc, 0.22], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
-        add_box([0.46, 0.07, 0.44], [u_mid, vc + in_v * 0.22, 0.68], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
+        for ri in range(n_rows):
+            vd = v_back + in_v * (desk_d * 0.5 + 0.14 + ri * 1.85)
+            if abs(vd - v_corr_wall) < 0.75:
+                continue
+            add_box([desk_w, desk_d, 0.06], [u_mid, vd, 0.74], origin, yaw, z_wall0, mats["wood"], tag="int_furn_studio")
+            for sgn in (-1.0, 1.0):
+                add_box([0.08, desk_d - 0.08, 0.72], [u_mid + sgn * (desk_w * 0.5 - 0.08), vd, 0.36], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
+            vc = vd + in_v * 0.52
+            add_box([0.48, 0.48, 0.06], [u_mid, vc, 0.45], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
+            add_box([0.08, 0.08, 0.44], [u_mid, vc, 0.22], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
+            add_box([0.46, 0.07, 0.44], [u_mid, vc + in_v * 0.22, 0.68], origin, yaw, z_wall0, mats["metal"], tag="int_furn_studio")
+            counts["furniture_items"] += 2
         # Bookshelf / cabinet on right wall
-        if rw >= 2.6:
-            bw, bd, bh = 0.38, min(1.35, rd * 0.42), min(1.85, wall_h - 0.40)
-            add_box([bw, bd, bh], [ru1 - bw * 0.5 - 0.10, v_back + in_v * (rd * 0.36), bh * 0.5], origin, yaw, z_wall0, mats["wood_dark"], tag="int_furn_studio")
+        if rw >= 2.4:
+            bw, bd, bh = 0.38, min(1.65, rd * 0.45), min(1.90, wall_h - 0.40)
+            add_box([bw, bd, bh], [ru1 - bw * 0.5 - 0.10, v_back + in_v * (rd * 0.38), bh * 0.5], origin, yaw, z_wall0, mats["wood_dark"], tag="int_furn_studio")
             counts["furniture_items"] += 1
-        counts["furniture_items"] += 2
 
     elif room_type == "bathroom":
         # Toilet + vanity sink with mirror + low shower curb (NO AC in bathroom!)

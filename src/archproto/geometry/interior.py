@@ -244,6 +244,7 @@ def build_building_interior(
         "room_door_width_m": 1.0,
         "double_loaded": False,
         "furniture_items": 0,
+        "empty_rooms": 0,
         "ac_units_interior": 0,
         "room_types": {},
     }
@@ -514,6 +515,8 @@ def build_building_interior(
 
     north_snapped = _build_snapped_wings(north_wings)
     south_snapped = _build_snapped_wings(south_wings) if double_loaded else []
+    # On upper floors (no ground-floor entrance door!), use the FULL south facade efficiently!
+    south_snapped_upper = _build_snapped_wings([(-hu + 0.28, hu - 0.28)]) if double_loaded else []
 
     # Build hole polygons for upper-floor slab cutouts
     stair_holes = [_rect_poly_local(b[0], b[1], b[2], b[3], origin, u_dir, v_dir) for b in stair_boxes]
@@ -650,7 +653,13 @@ def build_building_interior(
                         add_local_box([el_len_u - 0.34, el_w_v - 0.34, 0.10], [el_mid_u, el_mid_v, cab_h], origin, yaw, z_wall0, m_rail, tag="int_elev_cab")
                 stats["elevator_stops"] += 1
 
-            # 4. Rooms flanking corridor (NO furniture, snapped dividers, clear main entrance foyer)
+            # 4. Rooms flanking corridor (floor-wide room type cycling so no empty/homogeneous floors!)
+            use_south = south_snapped if global_f == 0 else south_snapped_upper
+            total_rooms_fl = sum(len(sp) + 1 for _, _, sp in north_snapped) + (
+                sum(len(sp) + 1 for _, _, sp in use_south) if double_loaded else 0
+            )
+            fl_room_seq = [0]
+
             def _place_wing_rooms(wings_list: Sequence[Tuple[float, float, List[float]]], sv0: float, sv1: float, v_corr_wall: float, side_label: str) -> None:
                 if (sv1 - sv0) < 1.6:
                     return
@@ -666,7 +675,8 @@ def build_building_interior(
                         )
                         if r_idx < n_rm - 1:
                             add_local_box([wall_thickness, sv1 - sv0, wall_h], [ru1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
-                        rtype = choose_room_type(building_type, r_idx, side_label, n_rm)
+                        rtype = choose_room_type(building_type, fl_room_seq[0], side_label, total_rooms_fl)
+                        fl_room_seq[0] += 1
                         stats["room_types"][rtype] = stats["room_types"].get(rtype, 0) + 1
                         if place_furniture:
                             fc = populate_room_furniture(
@@ -675,13 +685,15 @@ def build_building_interior(
                             )
                             stats["furniture_items"] += fc["furniture_items"]
                             stats["ac_units_interior"] += fc["ac_units"]
+                            if fc["furniture_items"] == 0:
+                                stats["empty_rooms"] += 1
                         stats["rooms_built"] += 1
                     add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu0, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
                     add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
 
             if double_loaded:
                 _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1, "north")
-                _place_wing_rooms(south_snapped, -hv + 0.28, corr_v0, corr_v0, "south")
+                _place_wing_rooms(use_south, -hv + 0.28, corr_v0, corr_v0, "south")
             elif corr_style == "single_loaded_north":
                 _place_wing_rooms(north_snapped, -hv + 0.28, corr_v0, corr_v0, "south")
             else:

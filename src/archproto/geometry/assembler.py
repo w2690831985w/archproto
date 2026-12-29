@@ -925,21 +925,23 @@ def apply_functional_layout(
                 if lo_s > hi_s:
                     continue
                 sc = max(lo_s, min(hi_s, s_pref))
-                if not check_3d_wall_fit(tiers_meta, edge, sc, scr_w, 0.42, z_min, z_max, end_margin=0.45, lat_clear=0.25):
+                if not check_3d_wall_fit(tiers_meta, edge, sc, scr_w, 0.80, z_min, z_max, end_margin=0.45, lat_clear=0.25):
                     continue
-                sp = make_outward_box_2d(edge["p0"], edge["edir"], edge["out_n"], sc, scr_w + 0.15, 0.08, 0.45)
+                sp = make_outward_box_2d(edge["p0"], edge["edir"], edge["out_n"], sc, scr_w + 0.15, 0.08, 0.80)
                 if not occ.can_place(sp, z_min, z_max):
                     continue
                 pt2d = edge["p0"] + edge["edir"] * sc
                 anchor, yaw = [pt2d[0], pt2d[1], zc], edge["yaw"]
+                # Offset clearly outside pilasters/sills/fins (no clipping or z-fighting!)
                 m_bz = trimesh.creation.box(extents=[scr_w, 0.10, scr_h])
-                m_bz.apply_translation([0, -0.26, 0])
+                m_bz.apply_translation([0, -0.62, 0])
                 add_mesh(m_bz, bezel_mat, 0.55, 0.30, anchor, yaw)
                 m_sc = trimesh.creation.box(extents=[scr_w - 0.22, 0.04, scr_h - 0.22])
-                m_sc.apply_translation([0, -0.32, 0])
+                m_sc.apply_translation([0, -0.68, 0])
                 add_mesh(m_sc, led_screen_mat, 0.20, 0.18, anchor, yaw)
                 for sx in (-scr_w * 0.32, scr_w * 0.32):
-                    box([0.08, 0.22, 0.08], [sx, -0.11, 0], c_dark, 0.5, 0.35, anchor, yaw)
+                    for sz in (-scr_h * 0.26, scr_h * 0.26):
+                        box([0.08, 0.56, 0.08], [sx, -0.29, sz], c_dark, 0.5, 0.35, anchor, yaw)
                 occ.register(sp, z_min, z_max, reg_label)
                 return
 

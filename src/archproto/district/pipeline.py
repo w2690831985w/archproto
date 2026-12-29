@@ -106,6 +106,9 @@ def _assemble_and_export_tile_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
         meta = assemble_building_shell(
             tile_scene, c["id"], c["footprint"], c["height"], g_fin, al, ml,
             seed=c["seed"], layout=l_fin, compliance_ctx=cctx, preferred_entrance_side=req_ent,
+            build_interior=bool(payload.get("build_interior", False)),
+            include_elevator=bool(payload.get("include_elevator", True)),
+            glass_alpha=float(payload.get("glass_alpha", 1.0)),
         )
         audit = apply_functional_layout(
             tile_scene, c["id"], c["footprint"], c["height"], g_fin, l_fin, ml, shell_meta=meta, plausibility_ctx=pctx
@@ -624,6 +627,9 @@ class ArchDistrictPipeline:
                 "materials_dir": str(self.config.materials_dir),
                 "dedup_textures": bool(exp_cfg.get("dedup_textures", True)),
                 "add_ground": bool(exp_cfg.get("add_ground", True)),
+                "build_interior": bool(exp_cfg.get("build_interior", False)),
+                "include_elevator": bool(exp_cfg.get("include_elevator", True)),
+                "glass_alpha": float(exp_cfg.get("glass_alpha", 1.0)),
                 "use_gltfpack": True,
                 "hq_rel": hq_rel,
                 "lite_rel": lite_rel,

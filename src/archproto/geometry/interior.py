@@ -47,15 +47,19 @@ def build_building_interior(
     include_elevator: bool = True,
     slab_thickness: float = 0.22,
     wall_thickness: float = 0.14,
+    glass_alpha: float = 0.17,
 ) -> Dict[str, Any]:
     """Build simple architectural interior layouts: floor slabs (with shaft cutouts),
-    interior stairwell (flights + landing + handrails), elevator shaft & framed doors,
-    and room partition walls with open doorways + door frames. No furniture.
+    4-sided enclosed stairwell per GB 50016 §6.4.2 / GB 55037 §7.1.8 (with exterior
+    daylight/ventilation window + flights + landing + handrails + door frame),
+    elevator shaft & framed doors, and room partition walls with open doorways +
+    door frames. No furniture.
     """
     stats: Dict[str, Any] = {
         "floors_built": 0,
         "slabs_built": 0,
         "stair_flights_built": 0,
+        "stair_windows_built": 0,
         "elevator_stops": 0,
         "rooms_built": 0,
         "door_frames_built": 0,
@@ -87,6 +91,11 @@ def build_building_interior(
     )
     m_rail = trimesh.visual.material.PBRMaterial(
         baseColorFactor=[0.20, 0.22, 0.26, 1.0], metallicFactor=0.60, roughnessFactor=0.32
+    )
+    ga = max(0.05, min(1.0, float(glass_alpha)))
+    m_st_glass = trimesh.visual.material.PBRMaterial(
+        baseColorFactor=[0.60, 0.80, 0.94, ga], metallicFactor=0.10, roughnessFactor=0.06,
+        alphaMode="BLEND", doubleSided=True,
     )
 
     cnt = [0]
@@ -251,12 +260,39 @@ def build_building_interior(
             add_mesh(slab_m, m_slab, tag="int_slab")
             stats["slabs_built"] += 1
 
-            # 2. Interior Stairwell enclosure walls + doorway to corridor + real double-run staircase
-            # Back wall (low U), outer wall (high V), front corridor wall (low V, with door frame)
+            # 2. 4-sided Enclosed Stairwell (封闭楼梯间, GB 50016 §6.4.2 / GB 55037 §7.1.8)
+            # - Enclosed on ALL 4 sides (no opening to interior lobby/rooms except fire door)
+            # - Exterior north wall (+V) has natural daylight/ventilation window (>= 1.0m² top / >= 2.0m² per 5 floors)
             st_mid_u = 0.5 * (st_u0 + st_u1)
             st_mid_v = 0.5 * (st_v0 + st_v1)
+            # West wall (-U) solid
             add_local_box([wall_thickness, stair_w, wall_h], [st_u0, st_mid_v, wall_h * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
-            add_local_box([stair_len, wall_thickness, wall_h], [st_mid_u, st_v1, wall_h * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            # East wall (+U) solid — closes off stairwell from interior lobby/rooms!
+            add_local_box([wall_thickness, stair_w, wall_h], [st_u1, st_mid_v, wall_h * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            # North exterior wall (+V) with compliant daylight/ventilation window cutout (1.4m × 1.5m = 2.1m²)
+            win_w = min(1.40, max(0.90, stair_len - 1.20))
+            win_sill = 0.95
+            win_h = min(1.50, max(1.00, wall_h - win_sill - 0.35))
+            wu0, wu1 = st_mid_u - win_w * 0.5, st_mid_u + win_w * 0.5
+            # Left/right wall piers beside window
+            if wu0 - st_u0 > 0.08:
+                add_local_box([wu0 - st_u0, wall_thickness, wall_h], [0.5 * (st_u0 + wu0), st_v1, wall_h * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            if st_u1 - wu1 > 0.08:
+                add_local_box([st_u1 - wu1, wall_thickness, wall_h], [0.5 * (wu1 + st_u1), st_v1, wall_h * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            # Sill wall & header wall around window
+            add_local_box([win_w, wall_thickness, win_sill], [st_mid_u, st_v1, win_sill * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            if wall_h - (win_sill + win_h) > 0.08:
+                hh_w = wall_h - (win_sill + win_h)
+                add_local_box([win_w, wall_thickness, hh_w], [st_mid_u, st_v1, win_sill + win_h + hh_w * 0.5], origin, yaw, z_wall0, m_shaft, tag="int_stair_wall")
+            # Window frame + transparent glazing
+            wft = 0.07
+            add_local_box([win_w, wall_thickness + 0.05, wft], [st_mid_u, st_v1, win_sill + wft * 0.5], origin, yaw, z_wall0, m_elev_frame, tag="int_stair_win_frame")
+            add_local_box([win_w, wall_thickness + 0.05, wft], [st_mid_u, st_v1, win_sill + win_h - wft * 0.5], origin, yaw, z_wall0, m_elev_frame, tag="int_stair_win_frame")
+            add_local_box([wft, wall_thickness + 0.05, win_h], [wu0 + wft * 0.5, st_v1, win_sill + win_h * 0.5], origin, yaw, z_wall0, m_elev_frame, tag="int_stair_win_frame")
+            add_local_box([wft, wall_thickness + 0.05, win_h], [wu1 - wft * 0.5, st_v1, win_sill + win_h * 0.5], origin, yaw, z_wall0, m_elev_frame, tag="int_stair_win_frame")
+            add_local_box([win_w - 2 * wft, 0.04, win_h - 2 * wft], [st_mid_u, st_v1, win_sill + win_h * 0.5], origin, yaw, z_wall0, m_st_glass, tag="int_stair_win_glass")
+            stats["stair_windows_built"] += 1
+            # South corridor wall (-V) with fire-door cutout + frame
             add_wall_with_door_u(
                 st_u0, st_u1, st_v0, z_wall0, wall_h,
                 door_u=st_u1 - 0.65, door_w=1.0, door_h=2.15,

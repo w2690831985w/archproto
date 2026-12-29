@@ -23,6 +23,7 @@ from archproto.assets.library import AssetLibrary
 from archproto.assets.materials import MaterialLibrary
 from archproto.compliance.schemas import FunctionalLayoutPlan, build_dynamic_grammar_cls
 from archproto.geometry.assembler import apply_functional_layout, assemble_building_shell
+from archproto.geometry.exporter import export_tile_dual_lod
 
 
 def rect_fp(x0: float, y0: float, w: float, d: float):
@@ -129,6 +130,8 @@ def _render_floorplan_2d(scene: trimesh.Scene, out_png: Path, z_slice: float, ti
         "int_room_dframe": "#5C3D28",
         "int_stair_wall": "#8D95A0",
         "int_stair_dframe": "#5C3D28",
+        "int_stair_win_frame": "#2B3038",
+        "int_stair_win_glass": "#8CC4E4",
         "int_stair_step": "#6E7782",
         "int_stair_land": "#6E7782",
         "int_elev_wall": "#6F7884",
@@ -263,23 +266,33 @@ def main():
         ind_scene = trimesh.Scene()
         sh = assemble_building_shell(
             ind_scene, sp["id"], sp["fp"], sp["height"], g, asset_lib, mat_lib,
-            seed=42, layout=layout, build_interior=True, include_elevator=True, glass_alpha=0.18,
+            seed=42, layout=layout, build_interior=True, include_elevator=True, glass_alpha=0.13,
         )
         apply_functional_layout(ind_scene, sp["id"], sp["fp"], sp["height"], g, layout, mat_lib, shell_meta=sh)
-        glb_path = out_dir / f"{sp['id']}.glb"
-        ind_scene.export(glb_path)
         _render_transparent_preview(ind_scene, out_dir / f"{sp['id']}.png", sp["title"])
         _render_floorplan_2d(ind_scene, out_dir / f"{sp['id']}_floorplan_1f.png", sp["slice_z"], f"{sp['id']} - 1F Interior Plan (z={sp['slice_z']}m)")
+        xs = [p[0] for p in sp["fp"]]
+        ys = [p[1] for p in sp["fp"]]
+        export_tile_dual_lod(
+            ind_scene,
+            out_dir / f"{sp['id']}.glb",
+            out_dir / f"{sp['id']}_lite.glb",
+            [min(xs), min(ys), max(xs), max(ys)],
+            mat_lib, add_ground=True, use_gltfpack=False,
+        )
 
         sh_m = assemble_building_shell(
             master_scene, sp["id"], sp["fp"], sp["height"], g, asset_lib, mat_lib,
-            seed=42, layout=layout, build_interior=True, include_elevator=True, glass_alpha=0.18,
+            seed=42, layout=layout, build_interior=True, include_elevator=True, glass_alpha=0.13,
         )
         apply_functional_layout(master_scene, sp["id"], sp["fp"], sp["height"], g, layout, mat_lib, shell_meta=sh_m)
         print(f"[OK] {sp['id']}: interior={sh_m['audit']['interior']}")
 
     combined = out_dir / "interior_buildings_showcase.glb"
-    master_scene.export(combined)
+    export_tile_dual_lod(
+        master_scene, combined, out_dir / "interior_buildings_showcase_lite.glb",
+        [0.0, 0.0, 35.0, 11.0], mat_lib, add_ground=True, use_gltfpack=False,
+    )
     print(f"[DONE] Combined GLB: {combined}")
     print(f"[DONE] Previews under: {out_dir}")
 

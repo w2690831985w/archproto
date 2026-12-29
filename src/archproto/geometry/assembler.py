@@ -78,7 +78,7 @@ def assemble_building_shell(
 
     eff_glass_alpha = float(glass_alpha)
     if build_interior and eff_glass_alpha >= 0.99:
-        eff_glass_alpha = 0.22
+        eff_glass_alpha = 0.17
     mat_bundle = mat_lib.build_building_mat_bundle(grammar, seed=seed, glass_alpha=eff_glass_alpha)
     audit["materials"] = mat_bundle["meta"]
     accent_mat, accent_uv = mat_bundle["accent"]
@@ -792,6 +792,7 @@ def assemble_building_shell(
         audit["interior"] = build_building_interior(
             master_scene, building_id, tiers_meta,
             mat_bundle=mat_bundle, include_elevator=include_elevator,
+            glass_alpha=eff_glass_alpha,
         )
 
     return {

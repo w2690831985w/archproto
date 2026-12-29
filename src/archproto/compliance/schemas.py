@@ -158,7 +158,7 @@ class ExtraEntrancePlan(BaseModel):
 
 class FacadeAttachmentPlan(BaseModel):
     attachment_type: Literal[
-        "exterior_staircase", "cantilever_glass_box", "vertical_signboard", "sunshade_canopy_strip", "ac_louver_unit"
+        "exterior_staircase", "cantilever_glass_box", "vertical_signboard", "facade_display_screen", "sunshade_canopy_strip", "ac_louver_unit"
     ]
     edge_dir: CompassDir
     along_ratio: float = Field(ge=0.18, le=0.82)

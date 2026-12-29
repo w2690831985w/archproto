@@ -889,7 +889,7 @@ def apply_functional_layout(
         sm = build_ergonomic_staircase(add_mesh, st["all_zs"], st["spec"], [pt2d[0], pt2d[1], 0.0], e["yaw"], c_dark, c_steel)
         audit["stair_metrics"].append(sm)
 
-    priority_order = {"cantilever_glass_box": 1, "sunshade_canopy_strip": 2, "vertical_signboard": 3, "ac_louver_unit": 4}
+    priority_order = {"cantilever_glass_box": 1, "sunshade_canopy_strip": 2, "facade_display_screen": 3, "vertical_signboard": 3, "ac_louver_unit": 4}
     ac_array_done = False
     for att in sorted(layout.facade_attachments, key=lambda a: priority_order.get(a.attachment_type, 9)):
         if att.attachment_type == "exterior_staircase":
@@ -943,38 +943,110 @@ def apply_functional_layout(
                     break
 
         elif att.attachment_type == "vertical_signboard":
+            # Slimmer profile, scaled proportionally to wall width/height, with dedicated OPAQUE display panel (never window glass)
             target_z = max(4.2, min(actual_total_h - 3.0, actual_total_h * att.height_ratio))
             ranked_tiers = sorted(tiers_meta, key=lambda t: (0 if (t["z1"] - t["z0"]) >= 4.0 else 1, 0.0 if (t["z0"] <= target_z <= t["z1"]) else min(abs(target_z - t["z0"]), abs(target_z - t["z1"]))))
+            sign_panel_mat = trimesh.visual.material.PBRMaterial(
+                baseColorFactor=[0.95, 0.78, 0.28, 1.0],
+                emissiveFactor=[0.22, 0.16, 0.04],
+                metallicFactor=0.10, roughnessFactor=0.22,
+                alphaMode="OPAQUE",
+            )
             placed = False
             for t in ranked_tiers:
                 th = t["z1"] - t["z0"]
                 if th < 3.4:
                     continue
-                sh = min(8.5, max(3.0, th * 0.72), actual_total_h * 0.30)
+                sh = min(9.0, max(2.8, th * 0.68), actual_total_h * 0.30)
                 z_min = max(2.60, t["z0"] + 0.4, min(t["z1"] - sh - 0.3, target_z - sh * 0.5))
                 z_max = min(t["z1"] - 0.2, z_min + sh)
                 if z_max - z_min < 2.2:
                     continue
                 sh, zc = z_max - z_min, (z_min + z_max) * 0.5
                 for edge in rank_edges_by_dir(t["edges"], att.edge_dir):
+                    sw = min(2.0, max(0.95, edge["elen"] * 0.09))
                     s_pref = edge["elen"] * att.along_ratio
                     for s in sorted(edge["solid_piers"], key=lambda s: abs(s - s_pref)):
-                        if not check_3d_wall_fit(tiers_meta, edge, s, 0.32, 1.90, z_min, z_max, end_margin=0.15, lat_clear=0.65):
+                        if not check_3d_wall_fit(tiers_meta, edge, s, 0.16, sw + 0.45, z_min, z_max, end_margin=0.15, lat_clear=0.55):
                             continue
-                        sp = make_outward_box_2d(edge["p0"], edge["edir"], edge["out_n"], s, 0.55, 0.12, 1.90)
+                        sp = make_outward_box_2d(edge["p0"], edge["edir"], edge["out_n"], s, 0.28, 0.12, sw + 0.45)
                         if not occ.can_place(sp, z_min, z_max):
                             continue
                         pt2d = edge["p0"] + edge["edir"] * s
                         anchor, yaw = [pt2d[0], pt2d[1], zc], edge["yaw"]
-                        box([0.26, 1.55, sh], [0, -1.05, 0], c_accent, 0.25, 0.35, anchor, yaw)
-                        box([0.30, 1.30, sh - 0.5], [0, -1.05, 0], [0.95, 0.78, 0.28, 1.0], 0.1, 0.28, anchor, yaw)
-                        for sz in np.linspace(-sh * 0.38, sh * 0.38, max(2, int(round(sh / 2.4)) + 1)):
-                            box([0.12, 0.65, 0.12], [0, -0.35, float(sz)], c_dark, 0.4, 0.35, anchor, yaw)
+                        y_ctr = -(0.32 + sw * 0.5)
+                        # Ultra-thin frame (0.10m) & opaque LED panel (0.12m proud of frame by 0.01m per side)
+                        box([0.10, sw, sh], [0, y_ctr, 0], c_dark, 0.45, 0.32, anchor, yaw)
+                        bm_scr = trimesh.creation.box(extents=[0.12, max(0.65, sw - 0.22), max(1.6, sh - 0.38)])
+                        bm_scr.apply_translation([0, y_ctr, 0])
+                        add_mesh(bm_scr, sign_panel_mat, 0.10, 0.22, anchor, yaw)
+                        for sz in np.linspace(-sh * 0.36, sh * 0.36, max(2, int(round(sh / 2.6)) + 1)):
+                            box([0.07, 0.36, 0.07], [0, -0.18, float(sz)], c_dark, 0.45, 0.35, anchor, yaw)
                         occ.register(sp, z_min, z_max, "vertical_signboard")
                         placed = True
                         break
                     if placed:
                         break
+                if placed:
+                    break
+
+        elif att.attachment_type == "facade_display_screen":
+            # Thin wall-mounted exterior LED display screen that scales with the wall & uses dedicated OPAQUE material
+            if btype == "residential":
+                continue
+            target_z = max(3.6, min(actual_total_h - 2.4, actual_total_h * att.height_ratio))
+            ranked_tiers = sorted(tiers_meta, key=lambda t: (0 if (t["z1"] - t["z0"]) >= 4.0 else 1, 0.0 if (t["z0"] <= target_z <= t["z1"]) else min(abs(target_z - t["z0"]), abs(target_z - t["z1"]))))
+            led_screen_mat = trimesh.visual.material.PBRMaterial(
+                baseColorFactor=[0.07, 0.16, 0.28, 1.0],
+                emissiveFactor=[0.12, 0.28, 0.48],
+                metallicFactor=0.20, roughnessFactor=0.18,
+                alphaMode="OPAQUE",
+            )
+            bezel_mat = trimesh.visual.material.PBRMaterial(
+                baseColorFactor=[0.11, 0.13, 0.16, 1.0],
+                metallicFactor=0.55, roughnessFactor=0.30,
+                alphaMode="OPAQUE",
+            )
+            placed = False
+            for t in ranked_tiers:
+                th = t["z1"] - t["z0"]
+                if th < 3.2:
+                    continue
+                for edge in rank_edges_by_dir(t["edges"], att.edge_dir):
+                    elen = edge["elen"]
+                    if elen < 5.0:
+                        continue
+                    scr_w = min(elen * 0.56, max(2.8, elen * 0.42))
+                    scr_h = min(th * 0.62, max(1.8, scr_w * 0.56))
+                    z_min = max(2.80, t["z0"] + 0.35, min(t["z1"] - scr_h - 0.30, target_z - scr_h * 0.5))
+                    z_max = z_min + scr_h
+                    if z_max > t["z1"] - 0.20:
+                        continue
+                    zc = 0.5 * (z_min + z_max)
+                    s_pref = elen * att.along_ratio
+                    lo_s, hi_s = scr_w * 0.5 + 0.65, elen - scr_w * 0.5 - 0.65
+                    if lo_s > hi_s:
+                        continue
+                    sc = max(lo_s, min(hi_s, s_pref))
+                    if not check_3d_wall_fit(tiers_meta, edge, sc, scr_w, 0.42, z_min, z_max, end_margin=0.45, lat_clear=0.25):
+                        continue
+                    sp = make_outward_box_2d(edge["p0"], edge["edir"], edge["out_n"], sc, scr_w + 0.15, 0.08, 0.45)
+                    if not occ.can_place(sp, z_min, z_max):
+                        continue
+                    pt2d = edge["p0"] + edge["edir"] * sc
+                    anchor, yaw = [pt2d[0], pt2d[1], zc], edge["yaw"]
+                    # Thin casing (0.10m) + flush opaque LED screen panel (0.04m)
+                    m_bz = trimesh.creation.box(extents=[scr_w, 0.10, scr_h])
+                    m_bz.apply_translation([0, -0.26, 0])
+                    add_mesh(m_bz, bezel_mat, 0.55, 0.30, anchor, yaw)
+                    m_sc = trimesh.creation.box(extents=[scr_w - 0.22, 0.04, scr_h - 0.22])
+                    m_sc.apply_translation([0, -0.32, 0])
+                    add_mesh(m_sc, led_screen_mat, 0.20, 0.18, anchor, yaw)
+                    for sx in (-scr_w * 0.32, scr_w * 0.32):
+                        box([0.08, 0.22, 0.08], [sx, -0.11, 0], c_dark, 0.5, 0.35, anchor, yaw)
+                    occ.register(sp, z_min, z_max, "facade_display_screen")
+                    placed = True
+                    break
                 if placed:
                     break
 

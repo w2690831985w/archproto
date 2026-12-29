@@ -340,3 +340,62 @@ def test_interior_non_rectangular_shapes_stay_inside(tmp_path: Path):
                     outside_hits.append((gname, round(float(x), 2), round(float(y), 2)))
                     break
         assert not outside_hits, f"{shape_name} interior leaked outside footprint: {outside_hits[:5]}"
+
+
+def test_facade_display_and_signboard_thin_scaled_opaque(tmp_path: Path):
+    asset_lib, mat_lib = _make_libs(tmp_path)
+    DynGrammar = build_dynamic_grammar_cls(asset_lib, mat_lib)
+    g = DynGrammar.model_validate({
+        "building_id": "b_disp",
+        "building_type": "public",
+        "climate_zone": "hot_summer_cold_winter",
+        "design_concept": "opaque thin display screen test",
+        "material_spec": {
+            "wall_pattern": "metal_panel", "wall_mat_id": "mat_metal_panel",
+            "base_color_hex": "#DCE2E8", "secondary_color_hex": "#B8C2CC",
+            "accent_color_hex": "#45505C", "glass_tint_hex": "#9CC8E2",
+            "pattern_scale": 1.0, "mottle_strength": 0.14, "metallic": 0.22, "roughness_base": 0.40,
+        },
+        "trims": {
+            "entrance_door": "door_grand_canopy_01", "pilaster": "pilaster_metal_fin_01",
+            "belt_course": "belt_ledge_modern_01", "corner": "corner_metal_dark_01",
+            "filler": "wall_filler_solid_01", "roof_edge": "roof_parapet_modern_01",
+        },
+        "tiers": [
+            {"tier_name": "podium", "fixed_height_m": 4.5, "height_ratio": 0.4, "inset_m": 0.0, "floor_height_m": 4.5,
+             "place_entrance": True, "pilaster_every_n": 0, "add_top_belt": True,
+             "main_rhythm": ["ground_lobby_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+            {"tier_name": "upper", "fixed_height_m": 0.0, "height_ratio": 0.6, "inset_m": 0.0, "floor_height_m": 3.8,
+             "place_entrance": False, "pilaster_every_n": 0, "add_top_belt": False,
+             "main_rhythm": ["bay_modern_glass_01"], "side_rhythm": ["bay_modern_glass_01"]},
+        ],
+    })
+    layout = FunctionalLayoutPlan.model_validate({
+        "layout_concept": "display screen test",
+        "roof_type": "flat_modern",
+        "extra_entrances": [],
+        "facade_attachments": [
+            {"attachment_type": "facade_display_screen", "edge_dir": "S", "along_ratio": 0.5, "height_ratio": 0.65},
+            {"attachment_type": "vertical_signboard", "edge_dir": "S", "along_ratio": 0.85, "height_ratio": 0.55},
+        ],
+        "rooftop_features": [],
+    })
+    sc = trimesh.Scene()
+    sh = assemble_building_shell(sc, "b_disp", _rect(0, 0, 18.0, 12.0), 12.1, g, asset_lib, mat_lib, layout=layout, build_interior=True, glass_alpha=0.13)
+    apply_functional_layout(sc, "b_disp", _rect(0, 0, 18.0, 12.0), 12.1, g, layout, mat_lib, shell_meta=sh)
+
+    # Confirm display screen & signboard use OPAQUE material (NOT BLEND window glass!)
+    glass_mat = sh["mat_bundle"]["glass"][0]
+    found_screen = False
+    for k, geom in sc.geometry.items():
+        if "_func_" not in k:
+            continue
+        mat = geom.visual.material
+        em = getattr(mat, "emissiveFactor", None)
+        if em is not None and any(float(x) > 0.01 for x in em):
+            found_screen = True
+            assert mat is not glass_mat, "Display screen must NOT share window glass material!"
+            assert getattr(mat, "alphaMode", "OPAQUE") == "OPAQUE", "Display screen must remain OPAQUE!"
+            ext = geom.bounds[1] - geom.bounds[0]
+            assert min(ext[0], ext[1]) <= 0.14, f"Display screen should be thin (<=0.14m), got {ext}"
+    assert found_screen, "Expected emissive OPAQUE display screen / signboard mesh to be created!"

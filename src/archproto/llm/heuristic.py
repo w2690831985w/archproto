@@ -106,10 +106,57 @@ class HeuristicBackend(LLMBackend):
             },
             "tiers": tiers,
         }
+        if btype == "residential":
+            int_plan = {
+                "core_position": "north_center" if h >= 21.0 else "west_end",
+                "corridor_style": "double_loaded" if h >= 21.0 else "auto",
+                "elevator_position": "beside_stair" if h >= 18.0 else "none",
+                "target_room_width_m": 3.5,
+                "stair_window_on_exterior": True,
+                "auto_snap_walls_to_piers": True,
+            }
+        elif btype == "industrial":
+            int_plan = {
+                "core_position": "west_end",
+                "corridor_style": "auto",
+                "elevator_position": "beside_stair" if h >= 12.0 else "none",
+                "target_room_width_m": 5.2,
+                "stair_window_on_exterior": True,
+                "auto_snap_walls_to_piers": True,
+            }
+        elif h >= 36.0:
+            int_plan = {
+                "core_position": "center_core",
+                "corridor_style": "double_loaded",
+                "elevator_position": "opposite_stair",
+                "target_room_width_m": 4.2,
+                "stair_window_on_exterior": True,
+                "auto_snap_walls_to_piers": True,
+            }
+        elif style == "warm_sunlit_brick":
+            int_plan = {
+                "core_position": "east_end",
+                "corridor_style": "auto",
+                "elevator_position": "beside_stair",
+                "target_room_width_m": 3.8,
+                "stair_window_on_exterior": True,
+                "auto_snap_walls_to_piers": True,
+            }
+        else:
+            int_plan = {
+                "core_position": "west_end",
+                "corridor_style": "auto",
+                "elevator_position": "beside_stair",
+                "target_room_width_m": 3.8,
+                "stair_window_on_exterior": True,
+                "auto_snap_walls_to_piers": True,
+            }
+
         layout_dict = {
             "layout_concept": "[Heuristic] 片区合规标准布局",
             "roof_type": "flat_modern", "roof_color_hex": "#6E4B3A",
             "extra_entrances": extra_ent[:3], "facade_attachments": atts[:5], "rooftop_features": rfeats[:5],
+            "interior_layout": int_plan,
         }
         return grammar_dict, layout_dict
 

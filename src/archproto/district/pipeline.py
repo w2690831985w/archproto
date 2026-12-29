@@ -106,6 +106,10 @@ def _assemble_and_export_tile_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
         meta = assemble_building_shell(
             tile_scene, c["id"], c["footprint"], c["height"], g_fin, al, ml,
             seed=c["seed"], layout=l_fin, compliance_ctx=cctx, preferred_entrance_side=req_ent,
+            build_interior=bool(payload.get("build_interior", False)),
+            include_elevator=bool(payload.get("include_elevator", True)),
+            glass_alpha=float(payload.get("glass_alpha", 1.0)),
+            place_furniture=bool(payload.get("place_furniture", False)),
         )
         audit = apply_functional_layout(
             tile_scene, c["id"], c["footprint"], c["height"], g_fin, l_fin, ml, shell_meta=meta, plausibility_ctx=pctx
@@ -141,21 +145,74 @@ def _assemble_and_export_tile_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
     del tile_scene
     gc.collect()
 
+    rec = {
+        "tile_id": tile_id,
+        "glb_hq": payload["hq_rel"],
+        "hq_size_kb": hq_kb,
+        "glb_lite": payload["lite_rel"],
+        "lite_size_kb": lite_kb,
+        "building_count": len(tile_cases),
+        "raw_nodes": hq_info["raw_nodes"],
+        "batched_meshes": hq_info["meshes"],
+        "hq_tris": hq_info["tris"],
+        "lite_tris": lite_info["tris"],
+        "local_bounds_xy": t_bounds,
+        "building_ids": [c["id"] for c in tile_cases],
+    }
+
+    # Optional: simultaneously export WITH-interior variant (transparent glass + stairwell/elevator/rooms/furniture)
+    if bool(payload.get("export_both_variants", False)):
+        int_scene = trimesh.Scene()
+        int_ga = float(payload.get("interior_glass_alpha", 0.13))
+        if int_ga >= 0.99:
+            int_ga = 0.17
+        for c in tile_cases:
+            var_pool = bucket_plans_raw[c["bucket_key"]]
+            g_raw_d, l_raw_d = var_pool[c["seed"] % len(var_pool)]
+            g_proto = DynGrammarCls.model_validate(g_raw_d)
+            l_proto = FunctionalLayoutPlan.model_validate(l_raw_d)
+            g_var, l_var = (g_proto, l_proto) if c["force_unique"] else apply_micro_variation(
+                g_proto, l_proto, c["id"], seed=c["seed"], micro_cfg=c["micro_variation"], fixed_attrs=c["fixed_attrs"]
+            )
+            g_fin, l_fin, cctx, pctx = run_dual_review_pipeline_v6(
+                g_var, l_var, c["footprint"], c["height"],
+                building_type=c["building_type"], climate_zone=c["climate_zone"],
+                fixed_attrs=c["fixed_attrs"], mat_catalog_map=ml.catalog_map,
+            )
+            req_ent = cctx.get("explicit_meta", {}).get("entrance_side")
+            meta_i = assemble_building_shell(
+                int_scene, c["id"], c["footprint"], c["height"], g_fin, al, ml,
+                seed=c["seed"], layout=l_fin, compliance_ctx=cctx, preferred_entrance_side=req_ent,
+                build_interior=True,
+                include_elevator=bool(payload.get("include_elevator", True)),
+                glass_alpha=int_ga,
+                place_furniture=bool(payload.get("place_furniture", False)),
+            )
+            apply_functional_layout(
+                int_scene, c["id"], c["footprint"], c["height"], g_fin, l_fin, ml, shell_meta=meta_i, plausibility_ctx=pctx
+            )
+        int_hq_kb, int_lite_kb, int_hq_info, int_lite_info = export_tile_dual_lod(
+            int_scene,
+            Path(payload["out_int_hq_path"]),
+            Path(payload["out_int_lite_path"]),
+            t_bounds,
+            ml,
+            add_ground=bool(payload["add_ground"]),
+            use_gltfpack=bool(payload.get("use_gltfpack", True)),
+        )
+        del int_scene
+        gc.collect()
+        rec["glb_interior_hq"] = payload["int_hq_rel"]
+        rec["interior_hq_size_kb"] = int_hq_kb
+        rec["glb_interior_lite"] = payload["int_lite_rel"]
+        rec["interior_lite_size_kb"] = int_lite_kb
+        rec["interior_raw_nodes"] = int_hq_info["raw_nodes"]
+        rec["interior_batched_meshes"] = int_hq_info["meshes"]
+        rec["interior_hq_tris"] = int_hq_info["tris"]
+        rec["interior_lite_tris"] = int_lite_info["tris"]
+
     return {
-        "tile_record": {
-            "tile_id": tile_id,
-            "glb_hq": payload["hq_rel"],
-            "hq_size_kb": hq_kb,
-            "glb_lite": payload["lite_rel"],
-            "lite_size_kb": lite_kb,
-            "building_count": len(tile_cases),
-            "raw_nodes": hq_info["raw_nodes"],
-            "batched_meshes": hq_info["meshes"],
-            "hq_tris": hq_info["tris"],
-            "lite_tris": lite_info["tris"],
-            "local_bounds_xy": t_bounds,
-            "building_ids": [c["id"] for c in tile_cases],
-        },
+        "tile_record": rec,
         "audits": audits,
         "explicit_checked": explicit_checked,
         "explicit_passed": explicit_passed,
@@ -595,6 +652,10 @@ class ArchDistrictPipeline:
         assert out_dir is not None
         (out_dir / "tiles_hq").mkdir(parents=True, exist_ok=True)
         (out_dir / "tiles_lite").mkdir(parents=True, exist_ok=True)
+        export_both = bool(exp_cfg.get("export_both_variants", False))
+        if export_both:
+            (out_dir / "tiles_interior_hq").mkdir(parents=True, exist_ok=True)
+            (out_dir / "tiles_interior_lite").mkdir(parents=True, exist_ok=True)
 
         backend = create_llm_backend(self.config, mode=llm_mode)
         print(f"🗺️ [Stage 0] 片区/District [{spatial_meta['project']}] ({spatial_meta['stage0_sec']}s) | 建筑/Buildings={len(cases)} | 原型桶/Buckets={len(buckets)} | 后端/Backend={backend.name}")
@@ -614,6 +675,7 @@ class ArchDistrictPipeline:
         payloads = []
         for tile_id, tile_cases in tiles_plan:
             hq_rel, lite_rel = f"tiles_hq/{tile_id}.glb", f"tiles_lite/{tile_id}.glb"
+            int_hq_rel, int_lite_rel = f"tiles_interior_hq/{tile_id}.glb", f"tiles_interior_lite/{tile_id}.glb"
             needed_keys = {c["bucket_key"] for c in tile_cases}
             payloads.append({
                 "tile_id": tile_id,
@@ -624,11 +686,21 @@ class ArchDistrictPipeline:
                 "materials_dir": str(self.config.materials_dir),
                 "dedup_textures": bool(exp_cfg.get("dedup_textures", True)),
                 "add_ground": bool(exp_cfg.get("add_ground", True)),
+                "build_interior": False if export_both else bool(exp_cfg.get("build_interior", False)),
+                "export_both_variants": export_both,
+                "include_elevator": bool(exp_cfg.get("include_elevator", True)),
+                "glass_alpha": 1.0 if export_both else float(exp_cfg.get("glass_alpha", 1.0)),
+                "interior_glass_alpha": float(exp_cfg.get("glass_alpha", 0.13)),
+                "place_furniture": bool(exp_cfg.get("place_furniture", False)),
                 "use_gltfpack": True,
                 "hq_rel": hq_rel,
                 "lite_rel": lite_rel,
+                "int_hq_rel": int_hq_rel,
+                "int_lite_rel": int_lite_rel,
                 "out_hq_path": str(out_dir / hq_rel),
                 "out_lite_path": str(out_dir / lite_rel),
+                "out_int_hq_path": str(out_dir / int_hq_rel),
+                "out_int_lite_path": str(out_dir / int_lite_rel),
             })
 
         print(f"⚙️ [Stage 3-4] 开始装配导出/Assembling & exporting {len(payloads)} 块/tile(s) Dual-LOD (workers={n_workers})...")

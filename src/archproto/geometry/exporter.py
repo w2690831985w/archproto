@@ -30,6 +30,10 @@ def _material_dedup_key(mat: Any) -> tuple:
 def _to_lite_material(mat: Any, lite_cache: Dict[int, Any]) -> Any:
     if mat is None:
         return None
+    alpha_mode = getattr(mat, "alphaMode", None)
+    if alpha_mode == "BLEND":
+        # Preserve glass transparency in Lite GLB instead of flattening RGBA to opaque JPEG
+        return mat
     tex = getattr(mat, "baseColorTexture", None)
     if tex is None:
         return mat

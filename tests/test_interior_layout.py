@@ -228,3 +228,55 @@ def test_flexible_cores_and_interior_review_catches_issues(tmp_path: Path):
     assert sh["audit"]["interior_review"]["checks"]["main_entrance_clear"] is True
     assert sh["audit"]["interior_review"]["checks"]["stair_count_code_ok"] is True
     assert sh["audit"]["interior_review"]["checks"]["stair_4sided_enclosed"] is True
+
+
+def test_furniture_matches_building_type_and_has_ac(tmp_path: Path):
+    from archproto.geometry.furniture import choose_room_type
+
+    # Room type matching by building type
+    res_types = {choose_room_type("residential", i, "north", 4) for i in range(4)}
+    pub_types = {choose_room_type("public", i, "north", 4) for i in range(4)}
+    ind_types = {choose_room_type("industrial", i, "north", 3) for i in range(3)}
+    assert res_types == {"living", "bedroom", "bathroom"}
+    assert pub_types == {"studio", "bathroom"}
+    assert ind_types == {"studio", "bathroom"}
+
+    asset_lib, mat_lib = _make_libs(tmp_path)
+    DynGrammar = build_dynamic_grammar_cls(asset_lib, mat_lib)
+    g_res = DynGrammar.model_validate({
+        "building_id": "bldg_res_furn",
+        "building_type": "residential",
+        "climate_zone": "hot_summer_cold_winter",
+        "design_concept": "residential with furniture and ac",
+        "material_spec": {
+            "wall_pattern": "stone_blocks", "wall_mat_id": "mat_stone_limestone",
+            "base_color_hex": "#E4DDD0", "secondary_color_hex": "#C8BFA8",
+            "accent_color_hex": "#525860", "glass_tint_hex": "#9CC8E2",
+            "pattern_scale": 1.0, "mottle_strength": 0.14, "metallic": 0.10, "roughness_base": 0.68,
+        },
+        "trims": {
+            "entrance_door": "door_classic_arch_01", "pilaster": "pilaster_stone_column_01",
+            "belt_course": "belt_cornice_classic_01", "corner": "corner_stone_classic_01",
+            "filler": "wall_filler_solid_01", "roof_edge": "roof_cornice_classic_01",
+        },
+        "tiers": [
+            {"tier_name": "base", "fixed_height_m": 3.6, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 3.6,
+             "place_entrance": True, "pilaster_every_n": 0, "add_top_belt": True,
+             "main_rhythm": ["bay_residential_std_01"], "side_rhythm": ["bay_residential_std_01"]},
+            {"tier_name": "upper", "fixed_height_m": 0.0, "height_ratio": 0.5, "inset_m": 0.0, "floor_height_m": 3.2,
+             "place_entrance": False, "pilaster_every_n": 0, "add_top_belt": False,
+             "main_rhythm": ["bay_residential_std_01"], "side_rhythm": ["bay_residential_std_01"]},
+        ],
+    })
+    sc = trimesh.Scene()
+    sh = assemble_building_shell(
+        sc, "bldg_res_furn", _rect(0, 0, 20.0, 12.0), 6.8, g_res, asset_lib, mat_lib,
+        build_interior=True, place_furniture=True, glass_alpha=0.13,
+    )
+    istats = sh["audit"]["interior"]
+    assert istats["furniture_items"] > 0
+    assert istats["ac_units_interior"] > 0
+    gnames = list(sc.geometry.keys())
+    assert any("int_furn_ac" in n for n in gnames)
+    assert any("int_furn_living" in n or "int_furn_bedroom" in n for n in gnames)
+    assert not any("int_furn_studio" in n for n in gnames)  # residential shouldn't put office studios by default

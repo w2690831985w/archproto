@@ -9,6 +9,7 @@ from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
 from archproto.assets.materials import recompute_world_box_uv
+from archproto.geometry.furniture import choose_room_type, make_furniture_materials, populate_room_furniture
 
 
 def _obb_frame(poly: Polygon) -> Tuple[np.ndarray, np.ndarray, float, float, float, np.ndarray]:
@@ -200,6 +201,7 @@ def build_building_interior(
     glass_alpha: float = 0.17,
     interior_plan: Optional[Any] = None,
     building_type: str = "public",
+    place_furniture: bool = False,
 ) -> Dict[str, Any]:
     """Build code-compliant architectural interior layouts (NO furniture):
     - Floor-area-based sizing of staircases (1 or 2 opposite-end) & elevator bank (0..3 cabs)
@@ -241,9 +243,14 @@ def build_building_interior(
         "corridor_width_m": 0.0,
         "room_door_width_m": 1.0,
         "double_loaded": False,
+        "furniture_items": 0,
+        "ac_units_interior": 0,
+        "room_types": {},
     }
     if not tiers_meta:
         return stats
+
+    furn_mats = make_furniture_materials() if place_furniture else {}
 
     # Interior neutral PBR materials
     m_slab = trimesh.visual.material.PBRMaterial(baseColorFactor=[0.84, 0.82, 0.78, 1.0], metallicFactor=0.0, roughnessFactor=0.82)
@@ -644,31 +651,41 @@ def build_building_interior(
                 stats["elevator_stops"] += 1
 
             # 4. Rooms flanking corridor (NO furniture, snapped dividers, clear main entrance foyer)
-            def _place_wing_rooms(wings_list: Sequence[Tuple[float, float, List[float]]], sv0: float, sv1: float, v_corr_wall: float) -> None:
+            def _place_wing_rooms(wings_list: Sequence[Tuple[float, float, List[float]]], sv0: float, sv1: float, v_corr_wall: float, side_label: str) -> None:
                 if (sv1 - sv0) < 1.6:
                     return
                 for wu0, wu1, splits in wings_list:
                     bounds = [wu0] + list(splits) + [wu1]
-                    for r_idx in range(len(bounds) - 1):
+                    n_rm = len(bounds) - 1
+                    for r_idx in range(n_rm):
                         ru0, ru1 = bounds[r_idx], bounds[r_idx + 1]
                         add_wall_with_door_u(
                             ru0, ru1, v_corr_wall, z_wall0, wall_h,
                             door_u=0.5 * (ru0 + ru1), door_w=1.0, door_h=2.15,
                             origin=origin, yaw=yaw, wall_mat=m_part, frame_mat=m_frame, tag_prefix="int_room",
                         )
-                        if r_idx < len(bounds) - 2:
+                        if r_idx < n_rm - 1:
                             add_local_box([wall_thickness, sv1 - sv0, wall_h], [ru1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
+                        rtype = choose_room_type(building_type, r_idx, side_label, n_rm)
+                        stats["room_types"][rtype] = stats["room_types"].get(rtype, 0) + 1
+                        if place_furniture:
+                            fc = populate_room_furniture(
+                                rtype, ru0, ru1, sv0, sv1, v_corr_wall, z_wall0, wall_h,
+                                origin, yaw, add_local_box, furn_mats,
+                            )
+                            stats["furniture_items"] += fc["furniture_items"]
+                            stats["ac_units_interior"] += fc["ac_units"]
                         stats["rooms_built"] += 1
                     add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu0, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
                     add_local_box([wall_thickness, sv1 - sv0, wall_h], [wu1, 0.5 * (sv0 + sv1), wall_h * 0.5], origin, yaw, z_wall0, m_part, tag="int_room_div")
 
             if double_loaded:
-                _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1)
-                _place_wing_rooms(south_snapped, -hv + 0.28, corr_v0, corr_v0)
+                _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1, "north")
+                _place_wing_rooms(south_snapped, -hv + 0.28, corr_v0, corr_v0, "south")
             elif corr_style == "single_loaded_north":
-                _place_wing_rooms(north_snapped, -hv + 0.28, corr_v0, corr_v0)
+                _place_wing_rooms(north_snapped, -hv + 0.28, corr_v0, corr_v0, "south")
             else:
-                _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1)
+                _place_wing_rooms(north_snapped, corr_v1, hv - 0.28, corr_v1, "north")
 
             stats["floors_built"] += 1
             global_f += 1

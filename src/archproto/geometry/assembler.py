@@ -56,6 +56,7 @@ def assemble_building_shell(
     build_interior: bool = False,
     include_elevator: bool = True,
     glass_alpha: float = 1.0,
+    place_furniture: bool = False,
 ) -> Dict[str, Any]:
     base_poly = orient(Polygon(footprint_xy), sign=1.0)
     mspec, trims = grammar.material_spec, grammar.trims
@@ -795,7 +796,7 @@ def assemble_building_shell(
             master_scene, building_id, tiers_meta,
             mat_bundle=mat_bundle, include_elevator=include_elevator,
             glass_alpha=eff_glass_alpha, interior_plan=int_plan,
-            building_type=btype,
+            building_type=btype, place_furniture=place_furniture,
         )
         audit["interior"] = int_stats
         total_fl = sum(tm["n_floors"] for tm in tiers_meta)

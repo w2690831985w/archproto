@@ -144,6 +144,7 @@ def main():
             "run_acceptance": True,
             "build_interior": True,
             "include_elevator": True,
+            "place_furniture": True,
             "glass_alpha": 0.13,
         },
     }

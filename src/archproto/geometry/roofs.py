@@ -58,10 +58,20 @@ def build_extra_door_meshes(
             box([0.14, 1.45, 0.02], [0, -0.90, 0.11], [0.92, 0.82, 0.20, 1.0], 0.0, 0.7)
             box([0.16, 0.24, dh - 0.40], [0, -0.18, (dh - 0.40) / 2], c_dark, 0.35, 0.4)
     else:
+        open_w = dw - 0.72
+        transom_z = min(dh - 0.45, 2.55)
         box([0.36, 0.56, dh], [-dw / 2 + 0.18, -0.10, dh / 2], c_accent, 0.3, 0.4)
         box([0.36, 0.56, dh], [dw / 2 - 0.18, -0.10, dh / 2], c_accent, 0.3, 0.4)
         box([dw + 0.5, 1.50, 0.24], [0, -0.72, dh - 0.12], c_dark, 0.35, 0.35)
-        box([dw - 0.72, 0.10, dh - 0.2], [0, 0.08, dh / 2], c_glass, 0.1, 0.08)
+        # Perimeter frame, transom bar, center mullion, kickplate, and pull handles
+        box([0.09, 0.18, dh - 0.24], [-open_w / 2 + 0.045, 0.04, (dh - 0.24) / 2], c_dark, 0.45, 0.35)
+        box([0.09, 0.18, dh - 0.24], [open_w / 2 - 0.045, 0.04, (dh - 0.24) / 2], c_dark, 0.45, 0.35)
+        box([open_w, 0.20, 0.11], [0, 0.04, transom_z], c_dark, 0.45, 0.35)
+        box([0.08, 0.16, transom_z], [0, 0.04, transom_z * 0.5], c_dark, 0.45, 0.35)
+        box([open_w, 0.16, 0.24], [0, 0.04, 0.12], c_dark, 0.45, 0.35)
+        for sgn in (-1.0, 1.0):
+            box([0.04, 0.06, 0.48], [sgn * 0.12, -0.04, 1.08], c_dark, 0.55, 0.30)
+        box([open_w - 0.12, 0.08, dh - 0.24], [0, 0.09, (dh - 0.24) / 2], c_glass, 0.1, 0.08)
 
 
 def build_compliant_entrance_apron(

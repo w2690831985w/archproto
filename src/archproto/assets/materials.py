@@ -238,6 +238,20 @@ def gen_procedural_pbr_v2(
         hv = (np.sin(p_idx * 37.2) * 43758.5) % 1.0
         var = (grain - 0.5) * 0.16 + (hv - 0.5) * 0.14
         height = (1 - seam) * (0.72 + 0.18 * grain + 0.08 * fine) + seam * 0.10
+    elif pattern == "door_panel":
+        # Architectural vertical wood-grain door with recessed upper/lower panels
+        grain = 0.5 + 0.5 * np.sin((x * 38.0 + mottle * 3.8 + fine * 0.9) * np.pi)
+        plank_seam = ((x * 8.0 % 1.0) < 0.025).astype(np.float32)
+        in_x = (x > 0.14) & (x < 0.86)
+        in_top = in_x & (y > 0.12) & (y < 0.52)
+        in_bot = in_x & (y > 0.62) & (y < 0.88)
+        panel_recess = (in_top | in_bot).astype(np.float32)
+        bevel_x = ((np.abs(x - 0.14) < 0.025) | (np.abs(x - 0.86) < 0.025)) & ((y > 0.12) & (y < 0.52) | (y > 0.62) & (y < 0.88))
+        bevel_y = ((np.abs(y - 0.12) < 0.022) | (np.abs(y - 0.52) < 0.022) | (np.abs(y - 0.62) < 0.022) | (np.abs(y - 0.88) < 0.022)) & in_x
+        seam = np.clip((bevel_x | bevel_y).astype(np.float32) * 0.85 + plank_seam * 0.25, 0.0, 1.0)
+        var = (grain - 0.5) * 0.18 + (mottle - 0.5) * 0.08
+        height = 0.78 - 0.28 * panel_recess - 0.22 * seam + 0.10 * grain + 0.05 * fine
+        norm_str = 4.6
     elif pattern == "plaza_paver":
         rows, cols = max(4, int(round(6 * s))), max(4, int(round(6 * s)))
         ry, row_idx = (y * rows) % 1.0, np.floor(y * rows)
@@ -323,6 +337,8 @@ class MaterialLibrary:
             {"id": "mat_metal_brushed", "role": "accent", "proc_pattern": "metal_brushed", "uv_scale": 2.0, "def_hex": "#454E58", "def_sec": "#2E353D", "def_rough": 0.34, "def_met": 0.52, "style": ["modern", "office", "industrial"], "notes": "拉丝金属框/线条"},
             {"id": "mat_stone_trim", "role": "accent", "proc_pattern": "stone_blocks", "uv_scale": 2.0, "def_hex": "#DDD4C4", "def_sec": "#BFB4A2", "def_rough": 0.72, "def_met": 0.04, "style": ["historic", "classic", "villa"], "notes": "浅色石材线脚"},
             {"id": "mat_wood_timber", "role": "accent", "proc_pattern": "wood_deck", "uv_scale": 2.0, "def_hex": "#8A5438", "def_sec": "#5E3622", "def_rough": 0.66, "def_met": 0.02, "style": ["neo_chinese", "villa", "garden"], "notes": "柚木/防腐木构"},
+            {"id": "mat_door_wood", "role": "aux", "proc_pattern": "door_panel", "uv_scale": 1.15, "def_hex": "#6E4126", "def_sec": "#472714", "def_rough": 0.48, "def_met": 0.06, "style": ["classic", "brick", "residential", "neo_chinese"], "notes": "实木嵌板大门"},
+            {"id": "mat_door_metal", "role": "aux", "proc_pattern": "metal_brushed", "uv_scale": 1.6, "def_hex": "#2E353E", "def_sec": "#1E232A", "def_rough": 0.34, "def_met": 0.60, "style": ["modern", "office", "industrial"], "notes": "深青铜/钢制门扇"},
             {"id": "mat_roof_terracotta", "role": "roof", "proc_pattern": "roof_terracotta", "uv_scale": 2.2, "def_hex": "#9A4A36", "def_sec": "#6E3022", "def_rough": 0.68, "def_met": 0.06, "style": ["european", "villa", "brick"], "notes": "波浪红陶筒瓦"},
             {"id": "mat_roof_slate", "role": "roof", "proc_pattern": "roof_slate", "uv_scale": 2.2, "def_hex": "#4A5460", "def_sec": "#313842", "def_rough": 0.64, "def_met": 0.08, "style": ["neo_chinese", "classic", "cold"], "notes": "交错青黛瓦/石板瓦"},
             {"id": "mat_roof_metal_seam", "role": "roof", "proc_pattern": "roof_metal_seam", "uv_scale": 2.4, "def_hex": "#5C6670", "def_sec": "#3D454E", "def_rough": 0.38, "def_met": 0.42, "style": ["modern", "industrial", "villa"], "notes": "直立锁边金属坡顶"},
@@ -505,13 +521,27 @@ class MaterialLibrary:
         steel_mat, steel_uv, _ = self.resolve_pbr_material("mat_metal_brushed", base_hex="#8E949C", sec_hex="#686E76", mottle=0.12, weathering=0.10, roughness=0.38, metallic=0.50, size=256, seed=102, cap_metal=False)
         dark_mat, dark_uv, _ = self.resolve_pbr_material("mat_metal_brushed", base_hex="#3A3E46", sec_hex="#262A30", mottle=0.10, weathering=0.10, roughness=0.36, metallic=0.48, size=256, seed=103, cap_metal=False)
         wood_mat, wood_uv, _ = self.resolve_pbr_material("mat_wood_deck", base_hex="#9E7048", sec_hex="#6A4628", mottle=0.20, weathering=0.16, roughness=0.72, metallic=0.02, size=256, seed=104)
+        use_wood_door = w_id in ("mat_brick_red", "mat_stone_limestone", "mat_terracotta_panel") or btype == "residential"
+        if use_wood_door:
+            door_mat, door_uv, _ = self.resolve_pbr_material(
+                "mat_door_wood", base_hex="#6E4126", sec_hex="#472714",
+                mottle=0.16, weathering=0.12, roughness=0.46, metallic=0.06,
+                size=512, seed=seed + 19, cap_metal=False,
+            )
+        else:
+            door_mat, door_uv, _ = self.resolve_pbr_material(
+                "mat_door_metal", base_hex="#2F3640", sec_hex="#1E232A",
+                mottle=0.10, weathering=0.08, roughness=0.34, metallic=0.58,
+                size=256, seed=seed + 19, cap_metal=False,
+            )
 
         return {
             "wall": (main_mat, main_uv), "podium": (podium_mat, podium_uv),
             "accent": (accent_mat, accent_uv), "glass": (glass_mat, 3.2),
             "concrete": (conc_mat, conc_uv), "steel": (steel_mat, steel_uv),
             "metal_dark": (dark_mat, dark_uv), "wood": (wood_mat, wood_uv),
-            "meta": {"wall_mat_id": w_id, "podium_mat_id": p_id, "accent_mat_id": a_id, "glass_style": g_style, "source": main_src},
+            "door": (door_mat, door_uv),
+            "meta": {"wall_mat_id": w_id, "podium_mat_id": p_id, "accent_mat_id": a_id, "glass_style": g_style, "door_mat_id": "mat_door_wood" if use_wood_door else "mat_door_metal", "source": main_src},
         }
 
     @staticmethod

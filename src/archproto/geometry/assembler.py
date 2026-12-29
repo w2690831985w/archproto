@@ -69,12 +69,15 @@ def assemble_building_shell(
         "entrance_aprons": [], "garage_gates": [], "garage_rerouted_from_rescue": 0,
         "ac_units_placed": 0, "helipad_placed": False, "helipad_exits_cnt": 0,
         "roof_skylight_ratio": 0.0, "requested_entrance_side": preferred_entrance_side,
+        "corridor_edges_cnt": 0, "corridor_tiers": [],
     }
 
     mat_bundle = mat_lib.build_building_mat_bundle(grammar, seed=seed)
     audit["materials"] = mat_bundle["meta"]
     accent_mat, accent_uv = mat_bundle["accent"]
     glass_mat, glass_uv = mat_bundle["glass"]
+    door_mat, door_uv = mat_bundle["door"]
+    dark_mat, dark_uv = mat_bundle["metal_dark"]
 
     tier_primary_mats = {"wall": mat_bundle["wall"], "podium": mat_bundle["podium"]}
     for ti, t_obj in enumerate(grammar.tiers):
@@ -116,6 +119,22 @@ def assemble_building_shell(
                     g = geom.copy()
                     uv = recompute_world_box_uv(g, qsx, qsy, qsz, uv_scale=p_uv)
                     g.visual = trimesh.visual.TextureVisuals(uv=uv, material=p_mat)
+                    master_scene.geometry[gkey] = g
+                keys.append(gkey)
+            elif pname.startswith("door"):
+                gkey = f"{building_id}_{mod_id}_{pname}_{qsx}_{qsy}_{qsz}" if need_reuv else f"{building_id}_{mod_id}_{pname}"
+                if gkey not in master_scene.geometry:
+                    g = geom.copy()
+                    uv = recompute_world_box_uv(g, qsx, qsy, qsz, uv_scale=door_uv)
+                    g.visual = trimesh.visual.TextureVisuals(uv=uv, material=door_mat)
+                    master_scene.geometry[gkey] = g
+                keys.append(gkey)
+            elif pname.startswith("metal_dark"):
+                gkey = f"{building_id}_{mod_id}_{pname}_{qsx}_{qsy}_{qsz}" if need_reuv else f"{building_id}_{mod_id}_{pname}"
+                if gkey not in master_scene.geometry:
+                    g = geom.copy()
+                    uv = recompute_world_box_uv(g, qsx, qsy, qsz, uv_scale=dark_uv)
+                    g.visual = trimesh.visual.TextureVisuals(uv=uv, material=dark_mat)
                     master_scene.geometry[gkey] = g
                 keys.append(gkey)
             else:
@@ -273,6 +292,114 @@ def assemble_building_shell(
         master_scene.geometry[ckey] = core
         master_scene.graph.update(frame_to=f"{ckey}_n", matrix=np.eye(4), geometry=ckey)
 
+    def _edge_matches_corridor(tier_obj: Any, is_main: bool, compass_dir: str) -> bool:
+        c_depth = float(getattr(tier_obj, "corridor_depth_m", 0.0) or 0.0)
+        if c_depth < 0.35:
+            return False
+        c_sides = list(getattr(tier_obj, "corridor_sides", None) or [])
+        if not c_sides or "all" in c_sides:
+            return True
+        if is_main and "main" in c_sides:
+            return True
+        if (not is_main) and "side" in c_sides:
+            return True
+        return compass_dir in c_sides
+
+    def build_corridor_edge_shell(
+        e: Dict[str, Any],
+        zf: float,
+        floor_h: float,
+        c_depth: float,
+        col_spacing: float,
+        add_railing: bool,
+        cap_start: bool,
+        cap_end: bool,
+        door_clear_slots: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> None:
+        p0, edir, elen, yaw = e["p0"], e["edir"], e["elen"], e["yaw"]
+        slab_t = 0.22
+        col_w = 0.34
+        y_col = 0.20
+        mid_pt = p0 + edir * (elen * 0.5)
+        anchor = [float(mid_pt[0]), float(mid_pt[1]), float(zf)]
+
+        # 1. Walkable corridor floor slab & front fascia trim
+        fl_m = trimesh.creation.box(extents=[elen + 0.06, c_depth + 0.16, slab_t])
+        fl_m.apply_translation([0.0, c_depth * 0.5 + 0.04, slab_t * 0.5])
+        add_aux_mesh(fl_m, c_conc, 0.0, 0.82, pos=anchor, yaw=yaw)
+
+        fas_m = trimesh.creation.box(extents=[elen + 0.08, 0.10, slab_t + 0.06])
+        fas_m.apply_translation([0.0, -0.02, slab_t * 0.5])
+        add_aux_mesh(fas_m, c_accent, 0.25, 0.48, pos=anchor, yaw=yaw)
+
+        # 2. Ceiling / soffit slab overhead
+        ceil_m = trimesh.creation.box(extents=[elen + 0.06, c_depth + 0.16, slab_t])
+        ceil_m.apply_translation([0.0, c_depth * 0.5 + 0.04, floor_h - slab_t * 0.5])
+        add_aux_mesh(ceil_m, c_conc, 0.0, 0.85, pos=anchor, yaw=yaw)
+
+        beam_m = trimesh.creation.box(extents=[elen + 0.08, 0.34, 0.32])
+        beam_m.apply_translation([0.0, y_col, floor_h - 0.16])
+        add_aux_mesh(beam_m, c_accent, 0.22, 0.52, pos=anchor, yaw=yaw)
+
+        # 3. Structural outer column row (clear any column that would block a main entrance door)
+        clear_h = max(1.8, floor_h - 0.32)
+        n_spans = max(1, int(round(elen / max(2.4, col_spacing))))
+        col_xs = [float(v) for v in np.linspace(-elen * 0.5 + col_w * 0.5, elen * 0.5 - col_w * 0.5, n_spans + 1)]
+        if door_clear_slots:
+            half_e = elen * 0.5
+            filtered_xs: List[float] = []
+            for cx in col_xs:
+                col_s = cx + half_e
+                blocked = any(
+                    (sl["kind"] != "firewall_no_opening") and (sl["s0"] - 0.15 <= col_s <= sl["s1"] + 0.15)
+                    for sl in door_clear_slots
+                )
+                if not blocked:
+                    filtered_xs.append(cx)
+            col_xs = filtered_xs
+        for cx in col_xs:
+            # Plinth base
+            bm = trimesh.creation.box(extents=[col_w + 0.10, col_w + 0.10, 0.24])
+            bm.apply_translation([float(cx), y_col, slab_t + 0.12])
+            add_aux_mesh(bm, c_accent, 0.20, 0.58, pos=anchor, yaw=yaw)
+            # Column shaft
+            sm = trimesh.creation.box(extents=[col_w, col_w, clear_h - 0.20])
+            sm.apply_translation([float(cx), y_col, slab_t + (clear_h - 0.20) * 0.5])
+            add_aux_mesh(sm, c_conc, 0.05, 0.76, pos=anchor, yaw=yaw)
+            # Capital
+            cm = trimesh.creation.box(extents=[col_w + 0.12, col_w + 0.12, 0.16])
+            cm.apply_translation([float(cx), y_col, floor_h - 0.32 - 0.08])
+            add_aux_mesh(cm, c_accent, 0.20, 0.58, pos=anchor, yaw=yaw)
+
+        # 4. Compliant guardrail between outer columns on upper floors
+        if add_railing and zf > 0.5:
+            req_gh = 1.12 if zf >= 24.0 else 1.06
+            curb_h, rail_t = 0.10, 0.06
+            gl_h = max(0.65, req_gh - curb_h - rail_t * 0.5)
+            for k in range(len(col_xs) - 1):
+                x0, x1 = float(col_xs[k]), float(col_xs[k + 1])
+                span_w = max(0.20, (x1 - x0) - col_w)
+                xm = 0.5 * (x0 + x1)
+                cb = trimesh.creation.box(extents=[span_w, 0.09, curb_h])
+                cb.apply_translation([xm, y_col, slab_t + curb_h * 0.5])
+                add_aux_mesh(cb, c_accent, 0.25, 0.50, pos=anchor, yaw=yaw)
+                gl = trimesh.creation.box(extents=[span_w, 0.05, gl_h])
+                gl.apply_translation([xm, y_col, slab_t + curb_h + gl_h * 0.5])
+                add_aux_mesh(gl, c_glass, 0.12, 0.07, pos=anchor, yaw=yaw)
+                hr = trimesh.creation.box(extents=[span_w + 0.04, 0.08, rail_t])
+                hr.apply_translation([xm, y_col, slab_t + req_gh - rail_t * 0.5])
+                add_aux_mesh(hr, c_dark, 0.45, 0.32, pos=anchor, yaw=yaw)
+
+        # 5. Side end-cap return walls where corridor meets a non-corridor facade
+        if cap_start:
+            cw_s = trimesh.creation.box(extents=[0.30, c_depth + 0.12, floor_h])
+            cw_s.apply_translation([-elen * 0.5 + 0.15, c_depth * 0.5, floor_h * 0.5])
+            add_aux_mesh(cw_s, mat_bundle["wall"][0], 0.0, 0.80, pos=anchor, yaw=yaw)
+        if cap_end:
+            cw_e = trimesh.creation.box(extents=[0.30, c_depth + 0.12, floor_h])
+            cw_e.apply_translation([elen * 0.5 - 0.15, c_depth * 0.5, floor_h * 0.5])
+            add_aux_mesh(cw_e, mat_bundle["wall"][0], 0.0, 0.80, pos=anchor, yaw=yaw)
+
     tier_heights = compute_tier_heights(grammar, total_height)
     corner_w = catalog_map[trims.corner]["width"]
     door_w, door_h = catalog_map[trims.entrance_door]["width"], catalog_map[trims.entrance_door]["height"]
@@ -316,18 +443,40 @@ def assemble_building_shell(
                 [round(max(0.28, corner_w * 0.5 + 0.04), 3), round(min(elen - 0.28, elen - corner_w * 0.5 - 0.04), 3)]
                 + [round(s, 3) for s in bay_seams if 0.28 <= s <= elen - 0.28]
             ))
+            c_depth = float(getattr(tier, "corridor_depth_m", 0.0) or 0.0)
+            is_corr = _edge_matches_corridor(tier, is_main, cdir) and (elen >= 4.0)
             edges_meta.append({
                 "edge_idx": i, "p0": p0, "p1": p1, "edir": edir, "elen": elen,
                 "yaw": yaw, "out_n": out_n, "compass": cdir, "is_main": is_main,
                 "is_fire_rescue_side": is_main, "raw_rhythm": raw_rhythm, "eff_rhythm": eff_rhythm,
                 "eff_wwr": eff_wwr, "wwr_limit": wwr_lim, "needs_sunshade": needs_ss,
                 "has_balcony": any("balcony" in m for m in eff_rhythm),
+                "is_corridor": is_corr,
+                "corridor_depth_m": c_depth if is_corr else 0.0,
                 "solid_piers": solid_piers, "bay_seams": bay_seams,
             })
 
+        corr_cnt = sum(1 for em in edges_meta if em["is_corridor"])
+        if corr_cnt > 0:
+            audit["corridor_edges_cnt"] += corr_cnt
+            audit["corridor_tiers"].append(tier.tier_name)
+
+        # Compute core polygon recessed inward along any corridor edges
+        core_poly = t_poly
+        for em in edges_meta:
+            if em["is_corridor"]:
+                cd = em["corridor_depth_m"]
+                strip = make_outward_box_2d(em["p0"], em["edir"], em["out_n"], em["elen"] * 0.5, em["elen"] + 0.02, -cd - 0.02, 0.05)
+                diff = core_poly.difference(strip)
+                if not diff.is_empty:
+                    if diff.geom_type == "MultiPolygon":
+                        diff = max(diff.geoms, key=lambda g: g.area)
+                    if diff.area >= 4.0:
+                        core_poly = orient(diff, sign=1.0)
+
         tiers_meta.append({
             "tier_idx": real_t_idx, "orig_idx": t_idx, "z0": z_cursor, "z1": z_cursor + t_h,
-            "inset_m": tier.inset_m, "poly": t_poly, "n_floors": n_floors, "actual_fh": actual_fh,
+            "inset_m": tier.inset_m, "poly": t_poly, "core_poly": core_poly, "n_floors": n_floors, "actual_fh": actual_fh,
             "floor_zs": [z_cursor + f * actual_fh for f in range(n_floors + 1)], "edges": edges_meta,
         })
         valid_tier_objs.append(tier)
@@ -482,23 +631,84 @@ def assemble_building_shell(
         t_h = tm["z1"] - tm["z0"]
         actual_fh = tm["actual_fh"]
 
+        corr_edge_idxs = {em["edge_idx"] for em in tm["edges"] if em.get("is_corridor")}
+        n_edges_t = len(tm["edges"])
+        col_spacing_t = float(getattr(tier, "corridor_column_spacing_m", 3.6) or 3.6)
+        corr_rail_t = bool(getattr(tier, "corridor_railing", True))
+        corr_open_ends_t = bool(getattr(tier, "corridor_open_ends", True))
+
         for f in range(tm["n_floors"]):
             zf = tm["z0"] + f * actual_fh
             is_refuge = (t_idx, f) in refuge_floor_set
-            for e in tm["edges"]:
+            for ei_pos, e in enumerate(tm["edges"]):
                 i, p0, edir, elen, yaw = e["edge_idx"], e["p0"], e["edir"], e["elen"], e["yaw"]
-                place(trims.corner, [p0[0], p0[1], zf], yaw, 1.0, 1.0, actual_fh)
-                inner_len = elen - corner_w
-                if inner_len <= 0.15:
+                is_corr = bool(e.get("is_corridor", False))
+                cd = float(e.get("corridor_depth_m", 0.0) or 0.0)
+
+                prev_e = tm["edges"][(ei_pos - 1) % n_edges_t]
+                next_e = tm["edges"][(ei_pos + 1) % n_edges_t]
+                prev_is_corr = bool(prev_e.get("is_corridor", False))
+                next_is_corr = bool(next_e.get("is_corridor", False))
+                prev_cd = float(prev_e.get("corridor_depth_m", 0.0) or 0.0) if prev_is_corr else 0.0
+                next_cd = float(next_e.get("corridor_depth_m", 0.0) or 0.0) if next_is_corr else 0.0
+
+                s_start = max(corner_w * 0.5, prev_cd)
+                s_end = min(elen - corner_w * 0.5, elen - next_cd)
+                eff_inner_len = max(0.0, s_end - s_start)
+
+                if is_corr:
+                    e_wall = dict(e)
+                    e_wall["p0"] = e["p0"] - e["out_n"] * cd
+                    e_wall["p1"] = e["p1"] - e["out_n"] * cd
+                else:
+                    place(trims.corner, [p0[0], p0[1], zf], yaw, 1.0, 1.0, actual_fh)
+                    e_wall = e
+                    # Fill adjacent corridor end-zones with solid wall so NO side window intrudes into the corridor
+                    if prev_cd > 0.15:
+                        mid_s = p0 + edir * (prev_cd * 0.5)
+                        place(trims.filler, [mid_s[0], mid_s[1], zf], yaw, prev_cd, 1.0, actual_fh)
+                    if next_cd > 0.15:
+                        mid_e = p0 + edir * (elen - next_cd * 0.5)
+                        place(trims.filler, [mid_e[0], mid_e[1], zf], yaw, next_cd, 1.0, actual_fh)
+                p0_w = e_wall["p0"]
+
+                # Clean corner post at recessed inner corner where two corridor edges meet
+                if is_corr and prev_is_corr and prev_cd > 0.15:
+                    ic_pt = p0_w + edir * prev_cd
+                    place(trims.corner, [ic_pt[0], ic_pt[1], zf], yaw, 0.72, 0.72, actual_fh)
+
+                if eff_inner_len <= 0.15:
+                    if is_corr:
+                        build_corridor_edge_shell(
+                            e, zf, actual_fh, cd, col_spacing_t, corr_rail_t,
+                            cap_start=False, cap_end=False, door_clear_slots=None,
+                        )
                     continue
-                s_start, s_end = corner_w * 0.5, elen - corner_w * 0.5
 
                 floor_slots = []
                 if t_idx == 0 and f == 0 and ground_slots.get(i):
-                    floor_slots.extend(ground_slots[i])
+                    for raw_sl in ground_slots[i]:
+                        sl_copy = dict(raw_sl)
+                        sw_sl = sl_copy["s1"] - sl_copy["s0"]
+                        if sw_sl <= eff_inner_len:
+                            sc_orig = 0.5 * (sl_copy["s0"] + sl_copy["s1"])
+                            sc_clamped = max(s_start + sw_sl * 0.5, min(s_end - sw_sl * 0.5, sc_orig))
+                            sl_copy["s0"] = sc_clamped - sw_sl * 0.5
+                            sl_copy["s1"] = sc_clamped + sw_sl * 0.5
+                            floor_slots.append(sl_copy)
                 no_open_ivs = occ.get_no_opening_intervals(p0, e["p1"], zf, zf + actual_fh, s_start, s_end)
                 for a, b in no_open_ivs:
                     floor_slots.append({"s0": a, "s1": b, "kind": "firewall_no_opening"})
+
+                if is_corr:
+                    # Non-corridor neighbor already fills the exact side return wall seamlessly with trims.filler;
+                    # only add explicit end-cap here if corridor_open_ends=False on a wrap-around corner.
+                    cap_start = (not corr_open_ends_t) and prev_is_corr
+                    cap_end = (not corr_open_ends_t) and next_is_corr
+                    build_corridor_edge_shell(
+                        e, zf, actual_fh, cd, col_spacing_t, corr_rail_t, cap_start, cap_end,
+                        door_clear_slots=floor_slots if (t_idx == 0 and f == 0) else None,
+                    )
 
                 rhythm_use = ["bay_refuge_louver_01"] if is_refuge else (
                     e["raw_rhythm"] if (t_idx == 0 and f == 0 and btype == "public") else e["eff_rhythm"]
@@ -508,26 +718,34 @@ def assemble_building_shell(
                 if floor_slots:
                     for sl in floor_slots:
                         sc = (sl["s0"] + sl["s1"]) * 0.5
-                        pt = p0 + edir * sc
+                        pt = p0_w + edir * sc
                         if sl["kind"] == "firewall_no_opening":
                             place(trims.filler, [pt[0], pt[1], zf], yaw, sl["s1"] - sl["s0"], 1.0, actual_fh)
                         elif sl["kind"] == "main_entrance":
-                            apron_res = build_compliant_entrance_apron(
-                                add_aux_mesh, tiers_meta, e, occ, sc, sl["dw"], [pt[0], pt[1], zf], yaw, c_conc, c_dark, is_main=True
-                            )
-                            audit["entrance_aprons"].append(apron_res)
-                            elev = apron_res["elev"]
+                            if is_corr:
+                                elev = 0.22
+                                audit["entrance_aprons"].append({"elev": elev, "n_steps": 0, "divider_handrails": 0, "ramp_slope": "corridor_flush", "ramp_w": sl["dw"], "ok": True})
+                            else:
+                                apron_res = build_compliant_entrance_apron(
+                                    add_aux_mesh, tiers_meta, e, occ, sc, sl["dw"], [pt[0], pt[1], zf], yaw, c_conc, c_dark, is_main=True
+                                )
+                                audit["entrance_aprons"].append(apron_res)
+                                elev = apron_res["elev"]
                             use_dh = min(actual_fh - elev, door_h * 1.10)
                             place(trims.entrance_door, [pt[0], pt[1], zf + elev], yaw, 1.0, 1.0, use_dh / door_h)
                             if (actual_fh - elev) - use_dh > 0.12:
                                 place(trims.filler, [pt[0], pt[1], zf + elev + use_dh], yaw, sl["dw"], 1.0, (actual_fh - elev) - use_dh)
                         else:
                             if sl["kind"] != "garage_loading_gate":
-                                apron_res = build_compliant_entrance_apron(
-                                    add_aux_mesh, tiers_meta, e, occ, sc, sl["dw"], [pt[0], pt[1], zf], yaw, c_conc, c_dark, is_main=False
-                                )
-                                audit["entrance_aprons"].append(apron_res)
-                                elev = apron_res["elev"]
+                                if is_corr:
+                                    elev = 0.22
+                                    audit["entrance_aprons"].append({"elev": elev, "n_steps": 0, "divider_handrails": 0, "ramp_slope": "corridor_flush", "ramp_w": sl["dw"], "ok": True})
+                                else:
+                                    apron_res = build_compliant_entrance_apron(
+                                        add_aux_mesh, tiers_meta, e, occ, sc, sl["dw"], [pt[0], pt[1], zf], yaw, c_conc, c_dark, is_main=False
+                                    )
+                                    audit["entrance_aprons"].append(apron_res)
+                                    elev = apron_res["elev"]
                                 use_dh = min(actual_fh - elev, sl["dh"])
                                 build_extra_door_meshes(add_aux_mesh, sl["kind"], sl["dw"], use_dh, [pt[0], pt[1], zf + elev], yaw, c_conc, c_dark, c_accent, c_glass)
                                 if (actual_fh - elev) - use_dh > 0.12:
@@ -538,16 +756,16 @@ def assemble_building_shell(
                                     place(trims.filler, [pt[0], pt[1], zf + sl["dh"]], yaw, sl["dw"], 1.0, actual_fh - sl["dh"])
 
                     for seg_a, seg_b in split_wall_around_slots(s_start, s_end, floor_slots):
-                        tile_segment_rhythm(e, seg_a, seg_b - seg_a, zf, actual_fh, rhythm_use, 0 if (t_idx == 0 and f == 0) else tier.pilaster_every_n, global_floor_idx, is_refuge, rescue_tracker)
+                        tile_segment_rhythm(e_wall, seg_a, seg_b - seg_a, zf, actual_fh, rhythm_use, 0 if (t_idx == 0 and f == 0) else tier.pilaster_every_n, global_floor_idx, is_refuge, rescue_tracker)
                 else:
-                    tile_segment_rhythm(e, s_start, inner_len, zf, actual_fh, rhythm_use, 0 if is_refuge else tier.pilaster_every_n, global_floor_idx, is_refuge, rescue_tracker)
+                    tile_segment_rhythm(e_wall, s_start, eff_inner_len, zf, actual_fh, rhythm_use, 0 if is_refuge else tier.pilaster_every_n, global_floor_idx, is_refuge, rescue_tracker)
 
             if is_refuge:
                 add_ring_trim(tm["poly"], zf, trims.belt_course)
                 add_ring_trim(tm["poly"], zf + actual_fh, trims.belt_course)
             global_floor_idx += 1
 
-        add_core(tm["poly"], tm["z0"], t_h)
+        add_core(tm.get("core_poly", tm["poly"]), tm["z0"], t_h)
         is_last = tm["tier_idx"] == len(tiers_meta) - 1
         next_insets = (not is_last) and (tiers_meta[tm["tier_idx"] + 1]["inset_m"] > tm["inset_m"] + 0.4)
         roof_kind = getattr(layout, "roof_type", "flat_modern") if layout is not None else "flat_modern"

@@ -95,6 +95,22 @@ class VolumeTierBase(BaseModel):
     is_refuge_tier: bool = Field(default=False)
     tier_mat_id: str = Field(default="auto")
     tier_color_hex: str = Field(default="")
+    # 连廊 / 外廊 / 骑楼参数（corridor_depth_m > 0 时启用退进式开敞柱廊）
+    corridor_depth_m: float = Field(default=0.0, ge=0.0, le=4.5)
+    corridor_sides: List[Literal["all", "main", "side", "S", "N", "E", "W"]] = Field(default_factory=list)
+    corridor_column_spacing_m: float = Field(default=3.6, ge=2.4, le=6.5)
+    corridor_railing: bool = Field(default=True)
+    corridor_open_ends: bool = Field(default=True)
+
+    @field_validator("corridor_depth_m", mode="before")
+    @classmethod
+    def c_cd(cls, v: Any) -> float:
+        return _clamp(v or 0.0, 0.0, 4.5)
+
+    @field_validator("corridor_column_spacing_m", mode="before")
+    @classmethod
+    def c_ccs(cls, v: Any) -> float:
+        return _clamp(v or 3.6, 2.4, 6.5)
 
     @field_validator("tier_color_hex", mode="before")
     @classmethod

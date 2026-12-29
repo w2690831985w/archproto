@@ -17,7 +17,7 @@ from shapely.geometry.polygon import orient
 class SafeArchModuleSDK:
     """受控 3D 建筑构件 SDK（自带盒子 UV 映射与右手系法线保证）。"""
 
-    VALID_TAGS = ("primary", "accent", "glass")
+    VALID_TAGS = ("primary", "accent", "glass", "door", "metal_dark")
 
     def __init__(self) -> None:
         self.parts: Dict[str, trimesh.Trimesh] = {}
@@ -44,6 +44,8 @@ class SafeArchModuleSDK:
             "primary": ([0.80, 0.78, 0.74, 1.0], 0.0, 0.80),
             "accent": ([0.26, 0.28, 0.32, 1.0], 0.5, 0.35),
             "glass": ([0.30, 0.50, 0.65, 1.0], 0.1, 0.08),
+            "door": ([0.38, 0.23, 0.13, 1.0], 0.05, 0.52),
+            "metal_dark": ([0.16, 0.17, 0.19, 1.0], 0.65, 0.32),
         }
         rgba, met, rough = defaults[part_type]
         mat = trimesh.visual.material.PBRMaterial(
@@ -113,6 +115,8 @@ def render_two_view_preview(sdk: SafeArchModuleSDK, out_png_path: Path | str, ti
         "primary": (0.82, 0.78, 0.72, 0.96),
         "accent": (0.28, 0.30, 0.36, 0.98),
         "glass": (0.35, 0.62, 0.80, 0.72),
+        "door": (0.42, 0.25, 0.14, 0.98),
+        "metal_dark": (0.16, 0.17, 0.20, 0.98),
     }
     all_v = np.vstack([m.vertices for m in sdk.parts.values()])
     bmin, bmax = all_v.min(axis=0), all_v.max(axis=0)
@@ -121,7 +125,19 @@ def render_two_view_preview(sdk: SafeArchModuleSDK, out_png_path: Path | str, ti
     for sp, elev, azim, sub in [(121, 6, -90, "Front View (-Y Outward)"), (122, 22, -52, "3/4 Isometric View")]:
         ax = fig.add_subplot(sp, projection="3d")
         for pname, mesh in sdk.parts.items():
-            tag = "glass" if pname.startswith("glass") else ("accent" if pname.startswith("accent") else "primary")
+            tag = (
+                "glass"
+                if pname.startswith("glass")
+                else (
+                    "door"
+                    if pname.startswith("door")
+                    else (
+                        "metal_dark"
+                        if pname.startswith("metal_dark")
+                        else ("accent" if pname.startswith("accent") else "primary")
+                    )
+                )
+            )
             ax.add_collection3d(
                 Poly3DCollection(
                     mesh.vertices[mesh.faces],

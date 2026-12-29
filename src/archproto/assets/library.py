@@ -130,15 +130,44 @@ class AssetLibrary:
 
         def _b_balc(s: SafeArchModuleSDK, guard_h: float) -> None:
             w, h = 3.4, 3.2
+            slab_t = 0.22
+            deck_d = 0.96
+            y_front = -0.90
+            y_wall = -0.08
+            side_len = abs(y_front - y_wall)
+            y_side_mid = 0.5 * (y_front + y_wall)
+            curb_h = 0.08
+            rail_t = 0.06
+            gl_h = max(0.65, guard_h - curb_h - rail_t * 0.5)
+            gl_z = slab_t + curb_h + gl_h * 0.5
+            rail_z = slab_t + guard_h - rail_t * 0.5
+
+            # Back wall framing + recessed sliding balcony door glass with center mullion
             s.add_box("primary", [0.36, 0.32, h], [-w / 2 + 0.18, 0.08, h / 2])
             s.add_box("primary", [0.36, 0.32, h], [w / 2 - 0.18, 0.08, h / 2])
             s.add_box("primary", [w, 0.32, 0.42], [0, 0.08, h - 0.21])
-            s.add_box("glass", [w - 0.72, 0.06, h - 0.42], [0, 0.14, (h - 0.42) / 2])
-            s.add_box("accent", [w, 0.95, 0.22], [0, -0.46, 0.11])
-            s.add_box("accent", [0.10, 0.95, h], [-w / 2 + 0.05, -0.46, h / 2])
-            gl_h = guard_h - 0.04
-            s.add_box("glass", [w - 0.20, 0.05, gl_h], [0, -0.90, 0.22 + gl_h * 0.5])
-            s.add_box("accent", [w - 0.14, 0.08, 0.06], [0, -0.90, 0.22 + guard_h - 0.01])
+            s.add_box("glass", [w - 0.72, 0.06, h - 0.42], [0, 0.12, (h - 0.42) / 2])
+            s.add_box("metal_dark", [0.08, 0.10, h - 0.42], [0, 0.10, (h - 0.42) / 2])
+            s.add_box("metal_dark", [w - 0.72, 0.10, 0.08], [0, 0.10, h - 0.46])
+            s.add_box("metal_dark", [w - 0.72, 0.12, 0.06], [0, 0.10, slab_t + 0.03])
+
+            # Cantilevered balcony floor slab (one per floor, never a full-height side wall)
+            s.add_box("accent", [w, deck_d, slab_t], [0, -0.46, slab_t * 0.5])
+
+            # Front curb, glass guardrail, and top handrail
+            s.add_box("accent", [w, 0.08, curb_h], [0, y_front, slab_t + curb_h * 0.5])
+            s.add_box("glass", [w - 0.14, 0.05, gl_h], [0, y_front, gl_z])
+            s.add_box("accent", [w, 0.08, rail_t], [0, y_front, rail_z])
+
+            # Symmetric left & right enclosed side guardrails (capped cleanly back to wall)
+            for sgn in (-1.0, 1.0):
+                sx = sgn * (w * 0.5 - 0.04)
+                s.add_box("accent", [0.08, side_len, curb_h], [sx, y_side_mid, slab_t + curb_h * 0.5])
+                s.add_box("glass", [0.05, side_len - 0.06, gl_h], [sx, y_side_mid, gl_z])
+                s.add_box("accent", [0.08, side_len + 0.04, rail_t], [sx, y_side_mid, rail_z])
+                # Corner front post and rear wall-return post
+                s.add_box("metal_dark", [0.07, 0.07, guard_h], [sx, y_front, slab_t + guard_h * 0.5])
+                s.add_box("metal_dark", [0.07, 0.07, guard_h], [sx, y_wall, slab_t + guard_h * 0.5])
 
         def _b_side_wide(s: SafeArchModuleSDK) -> None:
             w, h = 3.2, 3.6
@@ -200,27 +229,87 @@ class AssetLibrary:
         # 12-25: 门/底层/线条/屋顶边
         def _d_grand(s: SafeArchModuleSDK) -> None:
             w, h = 4.5, 5.0
+            open_w = w - 1.0
+            transom_z = 2.72
+            # Outer jambs & overhanging canopy with dark fascia
             s.add_box("accent", [0.50, 0.65, h], [-w / 2 + 0.25, -0.10, h / 2])
             s.add_box("accent", [0.50, 0.65, h], [w / 2 - 0.25, -0.10, h / 2])
             s.add_box("accent", [w + 0.6, 2.20, 0.28], [0, -1.05, h - 0.65])
-            s.add_box("accent", [0.12, 0.18, 3.2], [0, 0.08, 1.65])
-            s.add_box("glass", [w - 1.0, 0.08, h - 0.15], [0, 0.14, (h - 0.15) / 2])
+            s.add_box("metal_dark", [w + 0.64, 2.24, 0.08], [0, -1.05, h - 0.80])
+            # Perimeter dark door frame & transom bar
+            s.add_box("metal_dark", [0.12, 0.22, h - 0.80], [-open_w / 2 + 0.06, 0.04, (h - 0.80) / 2])
+            s.add_box("metal_dark", [0.12, 0.22, h - 0.80], [open_w / 2 - 0.06, 0.04, (h - 0.80) / 2])
+            s.add_box("metal_dark", [open_w, 0.24, 0.14], [0, 0.04, transom_z])
+            # Lower glazed double lobby doors + side lights
+            leaf_w = 1.02
+            for sgn in (-1.0, 1.0):
+                lx = sgn * (leaf_w * 0.5 + 0.025)
+                # Outer stile, center stile, top rail, bottom kickplate
+                s.add_box("door", [0.11, 0.10, transom_z - 0.08], [lx + sgn * (leaf_w * 0.5 - 0.055), 0.04, (transom_z - 0.08) * 0.5])
+                s.add_box("door", [0.10, 0.10, transom_z - 0.08], [lx - sgn * (leaf_w * 0.5 - 0.05), 0.04, (transom_z - 0.08) * 0.5])
+                s.add_box("door", [leaf_w, 0.10, 0.12], [lx, 0.04, transom_z - 0.14])
+                s.add_box("metal_dark", [leaf_w, 0.12, 0.30], [lx, 0.03, 0.15])
+                # Vertical pull handle & horizontal push bar
+                hx = sgn * 0.14
+                s.add_box("metal_dark", [0.045, 0.06, 0.62], [hx, -0.05, 1.18])
+                s.add_box("metal_dark", [leaf_w - 0.22, 0.04, 0.045], [lx, -0.03, 1.00])
+            # Full opening glass behind door stiles/rails + upper transom window
+            s.add_box("glass", [open_w - 0.16, 0.06, h - 0.85], [0, 0.09, (h - 0.85) / 2])
+            s.add_box("metal_dark", [0.08, 0.12, h - 0.80 - transom_z], [-0.95, 0.06, transom_z + (h - 0.80 - transom_z) * 0.5])
+            s.add_box("metal_dark", [0.08, 0.12, h - 0.80 - transom_z], [0.95, 0.06, transom_z + (h - 0.80 - transom_z) * 0.5])
 
         def _d_arch(s: SafeArchModuleSDK) -> None:
             w, h = 3.8, 4.4
+            open_w = w - 1.30
+            leaf_h = 2.75
+            leaf_gap = 0.04
+            leaf_w = (open_w - 0.18 - leaf_gap) * 0.5
+            # Classic masonry/brick surround pilasters & projecting lintel cornice
             s.add_box("primary", [0.65, 0.62, h], [-w / 2 + 0.325, -0.12, h / 2])
             s.add_box("primary", [0.65, 0.62, h], [w / 2 - 0.325, -0.12, h / 2])
             s.add_box("primary", [w + 0.4, 1.30, 0.42], [0, -0.58, h - 0.28])
-            s.add_box("accent", [w - 1.3, 0.18, 2.8], [0, 0.10, 1.42])
-            s.add_box("glass", [w - 1.4, 0.08, 1.0], [0, 0.12, 3.35])
+            s.add_box("accent", [0.76, 0.72, 0.22], [-w / 2 + 0.325, -0.15, 0.11])
+            s.add_box("accent", [0.76, 0.72, 0.22], [w / 2 - 0.325, -0.15, 0.11])
+            s.add_box("accent", [w + 0.52, 1.40, 0.12], [0, -0.62, h - 0.52])
+            # Dark recessed door frame & transom bar
+            s.add_box("metal_dark", [0.09, 0.24, h - 0.55], [-open_w / 2 + 0.045, 0.03, (h - 0.55) / 2])
+            s.add_box("metal_dark", [0.09, 0.24, h - 0.55], [open_w / 2 - 0.045, 0.03, (h - 0.55) / 2])
+            s.add_box("metal_dark", [open_w, 0.26, 0.12], [0, 0.03, leaf_h + 0.04])
+            # True double-leaf wooden panel door with stiles, kickplate & handles
+            for sgn in (-1.0, 1.0):
+                lx = sgn * (leaf_gap * 0.5 + leaf_w * 0.5)
+                s.add_box("door", [leaf_w, 0.10, leaf_h], [lx, 0.06, leaf_h * 0.5])
+                # Raised vertical frame strips (stiles) & horizontal mid-rail
+                s.add_box("metal_dark", [0.06, 0.13, leaf_h], [lx - sgn * (leaf_w * 0.5 - 0.03), 0.04, leaf_h * 0.5])
+                s.add_box("metal_dark", [leaf_w, 0.13, 0.26], [lx, 0.04, 0.13])
+                # Subtle small glass vision window near upper half of each leaf
+                s.add_box("glass", [leaf_w * 0.56, 0.04, 0.72], [lx, 0.00, 1.92])
+                # Vertical door handle
+                hx = sgn * (leaf_gap * 0.5 + 0.12)
+                s.add_box("metal_dark", [0.045, 0.07, 0.42], [hx, -0.02, 1.08])
+            # Upper glazed transom window with center mullion
+            tr_h = max(0.70, (h - 0.55) - (leaf_h + 0.10))
+            tr_z = leaf_h + 0.10 + tr_h * 0.5
+            s.add_box("glass", [open_w - 0.18, 0.06, tr_h], [0, 0.09, tr_z])
+            s.add_box("metal_dark", [0.07, 0.12, tr_h], [0, 0.06, tr_z])
+            s.add_box("metal_dark", [0.07, 0.12, tr_h], [-open_w * 0.24, 0.06, tr_z])
+            s.add_box("metal_dark", [0.07, 0.12, tr_h], [open_w * 0.24, 0.06, tr_z])
 
         def _d_terr(s: SafeArchModuleSDK) -> None:
             w, h = 3.2, 3.4
+            open_w = w - 0.70
+            open_h = h - 0.45
             s.add_box("primary", [0.35, 0.36, h], [-w / 2 + 0.175, 0, h / 2])
             s.add_box("primary", [0.35, 0.36, h], [w / 2 - 0.175, 0, h / 2])
             s.add_box("primary", [w, 0.65, 0.45], [0, -0.15, h - 0.225])
-            s.add_box("accent", [0.10, 0.16, h - 0.45], [0, 0.06, (h - 0.45) / 2])
-            s.add_box("glass", [w - 0.7, 0.06, h - 0.45], [0, 0.10, (h - 0.45) / 2])
+            s.add_box("metal_dark", [0.08, 0.16, open_h], [-open_w / 2 + 0.04, 0.05, open_h / 2])
+            s.add_box("metal_dark", [0.08, 0.16, open_h], [open_w / 2 - 0.04, 0.05, open_h / 2])
+            s.add_box("metal_dark", [open_w, 0.16, 0.08], [0, 0.05, open_h - 0.04])
+            s.add_box("metal_dark", [open_w, 0.18, 0.06], [0, 0.05, 0.03])
+            s.add_box("metal_dark", [0.09, 0.16, open_h], [0, 0.05, open_h / 2])
+            s.add_box("metal_dark", [0.04, 0.06, 0.36], [-0.12, -0.02, 1.05])
+            s.add_box("metal_dark", [0.04, 0.06, 0.36], [0.12, -0.02, 1.05])
+            s.add_box("glass", [open_w - 0.12, 0.06, open_h - 0.10], [0, 0.10, open_h / 2])
 
         def _g_lob(s: SafeArchModuleSDK) -> None:
             w, h = 3.0, 4.8

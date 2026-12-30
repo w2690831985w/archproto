@@ -25,6 +25,7 @@ from archproto.geometry.roofs import (
 )
 from archproto.geometry.interior import build_building_interior
 from archproto.compliance.interior_review import review_interior_layout
+from archproto.geometry.height_zones import HeightZoneSpec, compute_height_slices
 from archproto.geometry.spatial import (
     RoofLayoutPlanner2D,
     SpatialOccupancy3D,
@@ -57,7 +58,22 @@ def assemble_building_shell(
     include_elevator: bool = True,
     glass_alpha: float = 1.0,
     place_furniture: bool = False,
+    height_zones: Optional[Sequence[HeightZoneSpec | Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    parsed_zones: List[HeightZoneSpec] = []
+    if height_zones:
+        for z in height_zones:
+            parsed_zones.append(z if isinstance(z, HeightZoneSpec) else HeightZoneSpec.model_validate(z))
+    use_zoned = bool(parsed_zones) and (
+        len(parsed_zones) >= 2 and (
+            (max(z.height_m for z in parsed_zones) - min(z.height_m for z in parsed_zones) > 0.25)
+            or any(z.base_z_m > 0.5 for z in parsed_zones)
+        )
+    )
+    slice_plan = compute_height_slices(parsed_zones) if use_zoned else None
+    if slice_plan is not None:
+        total_height = float(slice_plan["max_height"])
+
     base_poly = orient(Polygon(footprint_xy), sign=1.0)
     mspec, trims = grammar.material_spec, grammar.trims
     catalog_map = asset_lib.catalog_map
@@ -76,6 +92,13 @@ def assemble_building_shell(
         "ac_units_placed": 0, "helipad_placed": False, "helipad_exits_cnt": 0,
         "roof_skylight_ratio": 0.0, "requested_entrance_side": preferred_entrance_side,
         "corridor_edges_cnt": 0, "corridor_tiers": [],
+        "is_zoned_height": use_zoned,
+        "height_zones_count": slice_plan["zone_count"] if slice_plan else 1,
+        "height_levels_m": slice_plan["levels"] if slice_plan else [round(total_height, 2)],
+        "stepped_roofs_count": sum(1 for r in slice_plan["roofs"] if not r["is_top"]) if slice_plan else 0,
+        "stepped_roofs_area_m2": round(sum(r["area_m2"] for r in slice_plan["roofs"] if not r["is_top"]), 2) if slice_plan else 0.0,
+        "skybridges_count": int(slice_plan.get("skybridges_count", 0)) if slice_plan else 0,
+        "soffits_area_m2": float(slice_plan.get("soffits_area_m2", 0.0)) if slice_plan else 0.0,
     }
 
     eff_glass_alpha = float(glass_alpha)
@@ -262,6 +285,27 @@ def assemble_building_shell(
                 sp = seg_start + edir * ((b + 1) * actual_w)
                 place(trims.pilaster, [sp[0], sp[1], z0], yaw, 1.0, 1.0, floor_h)
 
+    def add_segments_trim(segs, z_h, mod_id, min_height=None):
+        mod_w, mod_h = catalog_map[mod_id]["width"], catalog_map[mod_id]["height"]
+        sz = max(1.0, min_height / max(mod_h, 0.1)) if min_height is not None else 1.0
+        for p0, p1 in segs:
+            vec = p1 - p0
+            elen = float(np.linalg.norm(vec))
+            if elen <= 0.2:
+                continue
+            yaw, edir = math.atan2(vec[1], vec[0]), vec / elen
+            if mod_w <= 1.05:
+                mid = (p0 + p1) * 0.5
+                place(mod_id, [mid[0], mid[1], z_h], yaw, (elen + 0.12) / mod_w, 1.0, sz)
+            else:
+                span = elen + 0.3
+                n_seg = max(1, int(round(span / mod_w)))
+                seg_w = span / n_seg
+                start = p0 - edir * 0.15
+                for s in range(n_seg):
+                    c2d = start + edir * ((s + 0.5) * seg_w)
+                    place(mod_id, [c2d[0], c2d[1], z_h], yaw, seg_w / mod_w, 1.0, sz)
+
     def add_ring_trim(ring_poly, z_h, mod_id, min_height=None):
         coords = list(ring_poly.exterior.coords)[:-1]
         mod_w, mod_h = catalog_map[mod_id]["width"], catalog_map[mod_id]["height"]
@@ -285,7 +329,7 @@ def assemble_building_shell(
                     c2d = start + edir * ((s + 0.5) * seg_w)
                     place(mod_id, [c2d[0], c2d[1], z_h], yaw, seg_w / mod_w, 1.0, sz)
 
-    def add_core(ring_poly, z0, h_core):
+    def add_core(ring_poly, z0, h_core, tag=""):
         cp = ring_poly.buffer(-0.15, join_style=2)
         if cp.is_empty:
             cp = ring_poly
@@ -297,9 +341,40 @@ def assemble_building_shell(
             uv=np.zeros((len(core.vertices), 2)),
             material=trimesh.visual.material.PBRMaterial(baseColorFactor=[0.30, 0.32, 0.35, 1.0], roughnessFactor=0.90),
         )
-        ckey = f"{building_id}_core_{round(z0, 2)}"
+        ckey = f"{building_id}_core_{tag}_{round(z0, 2)}" if tag else f"{building_id}_core_{round(z0, 2)}"
         master_scene.geometry[ckey] = core
         master_scene.graph.update(frame_to=f"{ckey}_n", matrix=np.eye(4), geometry=ckey)
+
+    def add_roof_slab(roof_poly, z_top, tag=""):
+        rp = roof_poly.buffer(-0.04, join_style=2)
+        if rp.is_empty:
+            rp = roof_poly
+        if rp.geom_type == "MultiPolygon":
+            rp = max(rp.geoms, key=lambda g: g.area)
+        slab_h = 0.22
+        slab = trimesh.creation.extrude_polygon(rp, height=slab_h)
+        slab.apply_translation([0, 0, z_top - slab_h])
+        add_aux_mesh(slab, c_conc, 0.02, 0.85)
+
+    def add_soffit_deck(soffit_poly, z_bottom, exposed_edges):
+        sp = soffit_poly.buffer(-0.02, join_style=2)
+        if sp.is_empty:
+            sp = soffit_poly
+        if sp.geom_type == "MultiPolygon":
+            sp = max(sp.geoms, key=lambda g: g.area)
+        deck_h = 0.42
+        deck = trimesh.creation.extrude_polygon(sp, height=deck_h)
+        deck.apply_translation([0, 0, z_bottom - deck_h])
+        add_aux_mesh(deck, c_dark, 0.35, 0.45)
+        for p0, p1 in exposed_edges:
+            vec = p1 - p0
+            elen = float(np.linalg.norm(vec))
+            if elen < 0.35:
+                continue
+            yaw_e = math.atan2(vec[1], vec[0])
+            mid = 0.5 * (p0 + p1)
+            beam = trimesh.creation.box(extents=[elen + 0.10, 0.34, 0.50])
+            add_aux_mesh(beam, c_accent, 0.42, 0.35, pos=[float(mid[0]), float(mid[1]), float(z_bottom - 0.25)], yaw=yaw_e)
 
     def _edge_matches_corridor(tier_obj: Any, is_main: bool, compass_dir: str) -> bool:
         c_depth = float(getattr(tier_obj, "corridor_depth_m", 0.0) or 0.0)
@@ -415,12 +490,20 @@ def assemble_building_shell(
 
     tiers_meta, valid_tier_objs, z_cursor = [], [], 0.0
     wwr_dir_samples: Dict[str, List] = {"N": [], "S": [], "E": [], "W": []}
-    for t_idx, (tier, t_h) in enumerate(zip(grammar.tiers, tier_heights)):
-        if t_h < 2.2:
-            continue
-        t_poly = orient(safe_buffer_polygon(base_poly, tier.inset_m), sign=1.0)
+
+    def _append_tier_entry(
+        t_poly: Polygon,
+        tier: Any,
+        orig_idx: int,
+        z0: float,
+        t_h: float,
+        inset_val: float,
+        zone_mat_key: Optional[str] = None,
+        zone_id: Optional[str] = None,
+        allow_entrance_tags: bool = True,
+    ) -> None:
         coords = list(t_poly.exterior.coords)[:-1]
-        tags = infer_edge_tags(coords, preferred_entrance_side=preferred_entrance_side)
+        tags = infer_edge_tags(coords, preferred_entrance_side=preferred_entrance_side if allow_entrance_tags else None)
         n_floors = max(1, int(round(t_h / tier.floor_height_m)))
         actual_fh = t_h / n_floors
         real_t_idx = len(tiers_meta)
@@ -484,12 +567,74 @@ def assemble_building_shell(
                         core_poly = orient(diff, sign=1.0)
 
         tiers_meta.append({
-            "tier_idx": real_t_idx, "orig_idx": t_idx, "z0": z_cursor, "z1": z_cursor + t_h,
-            "inset_m": tier.inset_m, "poly": t_poly, "core_poly": core_poly, "n_floors": n_floors, "actual_fh": actual_fh,
-            "floor_zs": [z_cursor + f * actual_fh for f in range(n_floors + 1)], "edges": edges_meta,
+            "tier_idx": real_t_idx, "orig_idx": orig_idx, "z0": z0, "z1": z0 + t_h,
+            "inset_m": inset_val, "poly": t_poly, "core_poly": core_poly, "n_floors": n_floors, "actual_fh": actual_fh,
+            "floor_zs": [z0 + f * actual_fh for f in range(n_floors + 1)], "edges": edges_meta,
+            "zone_mat_key": zone_mat_key, "zone_id": zone_id,
         })
         valid_tier_objs.append(tier)
-        z_cursor += t_h
+
+    if use_zoned and slice_plan is not None:
+        g_tiers = list(grammar.tiers)
+        podium_tier = g_tiers[0]
+        body_tier = g_tiers[min(1, len(g_tiers) - 1)]
+        crown_tier = g_tiers[-1]
+        podium_h_ref = float(podium_tier.fixed_height_m) if podium_tier.fixed_height_m > 0.1 else float(podium_tier.floor_height_m)
+
+        for sl in slice_plan["slices"]:
+            sl_z0, sl_z1 = float(sl["z0"]), float(sl["z1"])
+            sl_h = sl_z1 - sl_z0
+            if sl_h < 2.2:
+                continue
+
+            # 首层切片若足够高，则拆分为裙房/底层 + 标准层；上层切片直接使用主体/顶冠文法
+            if sl["slice_idx"] == 0 and len(g_tiers) >= 2 and sl_h >= podium_h_ref + 2.4:
+                bands = [
+                    (0.0, podium_h_ref, podium_tier, 0, True),
+                    (podium_h_ref, sl_z1, body_tier, min(1, len(g_tiers) - 1), False),
+                ]
+            elif sl["slice_idx"] == 0:
+                bands = [(0.0, sl_z1, podium_tier, 0, True)]
+            else:
+                use_t = crown_tier if (sl_z1 >= slice_plan["max_height"] - 0.1 and len(g_tiers) >= 3) else body_tier
+                use_oi = (len(g_tiers) - 1) if use_t is crown_tier else min(1, len(g_tiers) - 1)
+                bands = [(sl_z0, sl_z1, use_t, use_oi, False)]
+
+            for bz0, bz1, t_obj, orig_i, is_ground_band in bands:
+                bh = bz1 - bz0
+                if bh < 2.2:
+                    continue
+                for comp in sl["components"]:
+                    z_mkey = None
+                    c_hex = comp.get("color_hex", "")
+                    c_mid = comp.get("mat_id", "auto")
+                    if (c_mid and c_mid != "auto") or c_hex:
+                        use_id = c_mid if (c_mid and c_mid != "auto") else mat_bundle["meta"]["wall_mat_id"]
+                        use_hex = c_hex or mspec.base_color_hex
+                        zm_key = f"zone_{len(tiers_meta)}"
+                        z_mat, z_uv, _ = mat_lib.resolve_pbr_material(
+                            use_id, base_hex=use_hex, sec_hex=darken_hex(use_hex, 0.80),
+                            pattern_scale=mspec.pattern_scale, mottle=mspec.mottle_strength,
+                            weathering=float(getattr(mspec, "weathering_strength", 0.25)),
+                            metallic=mspec.metallic, roughness=mspec.roughness_base,
+                            tint_strength=float(getattr(mspec, "tint_strength", 0.38)),
+                            size=512, seed=seed + 50 + len(tiers_meta), cap_metal=True,
+                        )
+                        tier_primary_mats[zm_key] = (z_mat, z_uv)
+                        z_mkey = zm_key
+                    _append_tier_entry(
+                        comp["poly"], t_obj, orig_i, bz0, bh, inset_val=0.0,
+                        zone_mat_key=z_mkey, zone_id=comp.get("zone_id"),
+                        allow_entrance_tags=is_ground_band,
+                    )
+        z_cursor = float(slice_plan["max_height"])
+    else:
+        for t_idx, (tier, t_h) in enumerate(zip(grammar.tiers, tier_heights)):
+            if t_h < 2.2:
+                continue
+            t_poly = orient(safe_buffer_polygon(base_poly, tier.inset_m), sign=1.0)
+            _append_tier_entry(t_poly, tier, t_idx, z_cursor, t_h, inset_val=tier.inset_m)
+            z_cursor += t_h
 
     for d_k, vals in wwr_dir_samples.items():
         if vals:
@@ -636,7 +781,11 @@ def assemble_building_shell(
     for tm, tier in zip(tiers_meta, valid_tier_objs):
         t_idx = tm["tier_idx"]
         t_key = f"tier_{tm['orig_idx']}"
-        active_mat_key[0] = t_key if t_key in tier_primary_mats else ("podium" if t_idx == 0 else "wall")
+        z_mkey = tm.get("zone_mat_key")
+        if z_mkey and z_mkey in tier_primary_mats:
+            active_mat_key[0] = z_mkey
+        else:
+            active_mat_key[0] = t_key if t_key in tier_primary_mats else ("podium" if t_idx == 0 else "wall")
         t_h = tm["z1"] - tm["z0"]
         actual_fh = tm["actual_fh"]
 
@@ -775,20 +924,37 @@ def assemble_building_shell(
             global_floor_idx += 1
 
         if not build_interior:
-            add_core(tm.get("core_poly", tm["poly"]), tm["z0"], t_h)
-        is_last = tm["tier_idx"] == len(tiers_meta) - 1
-        next_insets = (not is_last) and (tiers_meta[tm["tier_idx"] + 1]["inset_m"] > tm["inset_m"] + 0.4)
-        roof_kind = getattr(layout, "roof_type", "flat_modern") if layout is not None else "flat_modern"
-        req_parapet_h = 1.12 if tm["z1"] >= 24.0 else 1.06
-        if is_last:
-            if roof_kind == "flat_modern":
+            core_h = max(0.2, t_h - 0.24) if use_zoned else t_h
+            add_core(tm.get("core_poly", tm["poly"]), tm["z0"], core_h, tag=f"t{tm['tier_idx']}")
+        if not use_zoned:
+            is_last = tm["tier_idx"] == len(tiers_meta) - 1
+            next_insets = (not is_last) and (tiers_meta[tm["tier_idx"] + 1]["inset_m"] > tm["inset_m"] + 0.4)
+            roof_kind = getattr(layout, "roof_type", "flat_modern") if layout is not None else "flat_modern"
+            req_parapet_h = 1.12 if tm["z1"] >= 24.0 else 1.06
+            if is_last:
+                if roof_kind == "flat_modern":
+                    add_ring_trim(tm["poly"], tm["z1"], trims.roof_edge, min_height=req_parapet_h)
+                elif roof_kind != "villa_open_terrace":
+                    add_ring_trim(tm["poly"], tm["z1"] - 0.22, trims.belt_course)
+            elif next_insets:
                 add_ring_trim(tm["poly"], tm["z1"], trims.roof_edge, min_height=req_parapet_h)
-            elif roof_kind != "villa_open_terrace":
-                add_ring_trim(tm["poly"], tm["z1"] - 0.22, trims.belt_course)
-        elif next_insets:
-            add_ring_trim(tm["poly"], tm["z1"], trims.roof_edge, min_height=req_parapet_h)
-        elif tier.add_top_belt:
+            elif tier.add_top_belt:
+                add_ring_trim(tm["poly"], tm["z1"], trims.belt_course)
+        elif tier.add_top_belt and tm["z0"] < 0.1 and tm["z1"] < z_cursor - 0.1:
             add_ring_trim(tm["poly"], tm["z1"], trims.belt_course)
+
+    if use_zoned and slice_plan is not None:
+        default_roof_kind = getattr(layout, "roof_type", "flat_modern") if layout is not None else "flat_modern"
+        for rf in slice_plan["roofs"]:
+            add_roof_slab(rf["poly"], rf["z"], tag=f"r{rf['roof_idx']}")
+            eff_rk = rf.get("roof_type") or default_roof_kind
+            req_parapet_h = 1.12 if rf["z"] >= 24.0 else 1.06
+            if eff_rk == "flat_modern":
+                add_segments_trim(rf["exposed_edges"], rf["z"], trims.roof_edge, min_height=req_parapet_h)
+            elif eff_rk != "villa_open_terrace":
+                add_segments_trim(rf["exposed_edges"], rf["z"] - 0.22, trims.belt_course)
+        for sf in slice_plan.get("soffits", []):
+            add_soffit_deck(sf["poly"], sf["z"], sf["exposed_edges"])
 
     if build_interior and tiers_meta:
         int_plan = getattr(layout, "interior_layout", None) if layout is not None else None
@@ -797,9 +963,14 @@ def assemble_building_shell(
             mat_bundle=mat_bundle, include_elevator=include_elevator,
             glass_alpha=eff_glass_alpha, interior_plan=int_plan,
             building_type=btype, place_furniture=place_furniture,
+            zoned_volumes=slice_plan.get("disjoint_volumes") if (use_zoned and slice_plan) else None,
         )
         audit["interior"] = int_stats
-        total_fl = sum(tm["n_floors"] for tm in tiers_meta)
+        total_fl = (
+            len({round(zf, 2) for tm in tiers_meta for zf in tm["floor_zs"][:-1]})
+            if use_zoned
+            else sum(tm["n_floors"] for tm in tiers_meta)
+        )
         audit["interior_review"] = review_interior_layout(
             int_stats, total_height=z_cursor, total_floors=total_fl, building_type=btype
         )
@@ -808,6 +979,8 @@ def assemble_building_shell(
         "tiers": tiers_meta, "occupancy": occ, "corner_w": corner_w,
         "actual_total_height": z_cursor, "reserved_stairs": reserved_stairs,
         "refuge_floor_set": refuge_floor_set, "audit": audit, "mat_bundle": mat_bundle,
+        "is_zoned_height": use_zoned,
+        "zoned_roofs": slice_plan["roofs"] if slice_plan is not None else None,
     }
 
 
@@ -1111,9 +1284,10 @@ def apply_functional_layout(
             audit["ac_columns_placed"] = max_cols_placed
             audit["ac_dirs_used"] = sorted(dirs_used)
 
-    top_poly = tiers_meta[-1]["poly"]
+    zoned_roofs = shell_meta.get("zoned_roofs")
     roof_kind = getattr(layout, "roof_type", "flat_modern")
-    if roof_kind != "flat_modern":
+
+    def _build_nonflat_roof(target_poly: Polygon, target_z: float, r_kind: str, roof_cnt_ref: List[int]) -> None:
         r_hex = getattr(layout, "roof_color_hex", "#8B4A38")
         r_mat_id = mat_lib.auto_roof_mat_id(getattr(layout, "roof_mat_id", "auto"), r_hex)
         roof_mat, _, _ = mat_lib.resolve_pbr_material(
@@ -1123,17 +1297,35 @@ def apply_functional_layout(
         wall_mat = mat_bundle["wall"][0] if mat_bundle else list(hex_to_rgb01(grammar.material_spec.base_color_hex)) + [1.0]
         trim_mat = mat_bundle["accent"][0] if mat_bundle else c_accent
         glass_mat_r = mat_bundle["glass"][0] if mat_bundle else c_glass
-        roof_cnt = [0]
         is_metal_roof = r_mat_id == "mat_roof_metal_seam"
-        if roof_kind == "pitched_gable":
-            build_pitched_roof_assembly(master_scene, building_id, roof_cnt, top_poly, actual_total_h, roof_mat, trim_mat, wall_mat, glass_mat_r, with_dormers=False, add_metal_ribs=is_metal_roof)
-        elif roof_kind == "pitched_dormer":
-            build_pitched_roof_assembly(master_scene, building_id, roof_cnt, top_poly, actual_total_h, roof_mat, trim_mat, wall_mat, glass_mat_r, with_dormers=True, add_metal_ribs=is_metal_roof)
-        elif roof_kind == "hipped_classic":
-            build_hipped_roof_assembly(master_scene, building_id, roof_cnt, top_poly, actual_total_h, roof_mat, trim_mat, wall_mat, glass_mat_r, add_dormers=False)
-        elif roof_kind == "villa_open_terrace":
-            build_villa_open_terrace(master_scene, building_id, roof_cnt, top_poly, actual_total_h, trim_mat, glass_mat_r, mat_bundle=mat_bundle)
-        return evaluate_plausibility_audit(audit, plausibility_ctx, tiers_meta, layout)
+        if r_kind == "pitched_gable":
+            build_pitched_roof_assembly(master_scene, building_id, roof_cnt_ref, target_poly, target_z, roof_mat, trim_mat, wall_mat, glass_mat_r, with_dormers=False, add_metal_ribs=is_metal_roof)
+        elif r_kind == "pitched_dormer":
+            build_pitched_roof_assembly(master_scene, building_id, roof_cnt_ref, target_poly, target_z, roof_mat, trim_mat, wall_mat, glass_mat_r, with_dormers=True, add_metal_ribs=is_metal_roof)
+        elif r_kind == "hipped_classic":
+            build_hipped_roof_assembly(master_scene, building_id, roof_cnt_ref, target_poly, target_z, roof_mat, trim_mat, wall_mat, glass_mat_r, add_dormers=False)
+        elif r_kind == "villa_open_terrace":
+            build_villa_open_terrace(master_scene, building_id, roof_cnt_ref, target_poly, target_z, trim_mat, glass_mat_r, mat_bundle=mat_bundle)
+
+    if zoned_roofs:
+        roof_cnt = [0]
+        flat_top_roofs = []
+        for rf in zoned_roofs:
+            eff_rk = rf.get("roof_type") or roof_kind
+            if eff_rk != "flat_modern":
+                _build_nonflat_roof(rf["poly"], float(rf["z"]), eff_rk, roof_cnt)
+            elif rf.get("is_top", False):
+                flat_top_roofs.append(rf)
+        if not flat_top_roofs:
+            return evaluate_plausibility_audit(audit, plausibility_ctx, tiers_meta, layout)
+        primary_rf = max(flat_top_roofs, key=lambda r: float(r["area_m2"]))
+        top_poly = primary_rf["poly"]
+        actual_total_h = float(primary_rf["z"])
+    else:
+        top_poly = tiers_meta[-1]["poly"]
+        if roof_kind != "flat_modern":
+            _build_nonflat_roof(top_poly, actual_total_h, roof_kind, [0])
+            return evaluate_plausibility_audit(audit, plausibility_ctx, tiers_meta, layout)
 
     planner = RoofLayoutPlanner2D(top_poly, parapet_margin=1.05)
     rfeats = list(layout.rooftop_features)

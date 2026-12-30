@@ -245,13 +245,27 @@ def build_building_interior(
     interior_plan: Optional[Any] = None,
     building_type: str = "public",
     place_furniture: bool = False,
+    zoned_volumes: Optional[Sequence[Dict[str, Any]]] = None,
+    skip_slabs: bool = False,
+    skip_top_ceiling: bool = False,
+    allow_cores: bool = True,
+    _out_holes: Optional[List[Tuple[Polygon, float]]] = None,
 ) -> Dict[str, Any]:
-    """Build code-compliant architectural interior layouts (NO furniture):
+    """Build code-compliant architectural interior layouts:
     - Floor-area-based sizing of staircases (1 or 2 opposite-end) & elevator bank (0..3 cabs)
     - Mandatory main entrance lobby clearance (NO stairwell/elevator ever blocks the front door!)
     - 4-sided enclosed stairwells per GB 50016 §6.4.2 / GB 55037 §7.1.8 (with exterior window)
     - Partition walls snapped to exterior facade piers/seams (avoiding hitting window centers)
+    - Full zoned-height compatibility when zoned_volumes is provided (unified floor slabs + per-volume rooms/cores)
     """
+    if zoned_volumes and len(zoned_volumes) >= 2:
+        return _build_zoned_building_interior(
+            master_scene, building_id, tiers_meta, zoned_volumes,
+            mat_bundle=mat_bundle, include_elevator=include_elevator,
+            slab_thickness=slab_thickness, wall_thickness=wall_thickness,
+            glass_alpha=glass_alpha, interior_plan=interior_plan,
+            building_type=building_type, place_furniture=place_furniture,
+        )
     core_pos = str(getattr(interior_plan, "core_position", "west_end") or "west_end")
     corr_style = str(getattr(interior_plan, "corridor_style", "auto") or "auto")
     elev_pos = str(getattr(interior_plan, "elevator_position", "beside_stair") or "beside_stair")
@@ -409,10 +423,13 @@ def build_building_interior(
     ent_clear = _extract_main_entrance_clear_box(tiers_meta, origin, u_dir, v_dir, hv)
 
     # Size stairwells & elevators from floor area + height (GB 50016 / GB 50352)
-    req_stairs, req_elevs = compute_area_based_core_counts(
-        floor_area, total_floors_count, total_height, L_u,
-        building_type=building_type, include_elevator=(elev_pos != "none"),
-    )
+    if allow_cores:
+        req_stairs, req_elevs = compute_area_based_core_counts(
+            floor_area, total_floors_count, total_height, L_u,
+            building_type=building_type, include_elevator=(elev_pos != "none"),
+        )
+    else:
+        req_stairs, req_elevs = 0, 0
     stats["floor_area_m2"] = floor_area
     stats["req_stairs"] = req_stairs
     stats["req_elevators"] = req_elevs
@@ -429,7 +446,19 @@ def build_building_interior(
     st_v1 = hv - 0.15
     st_v0 = st_v1 - stair_w
 
-    if req_stairs >= 2:
+    if not allow_cores:
+        # Attached lower wing of a zoned-height building: dedicate full floorplate to corridor & rooms
+        north_wings = [(-hu + 0.28, hu - 0.28)]
+        south_wings = []
+        if _rects_overlap((-hu + 0.28, hu - 0.28, -hv + 0.15, 0.0), ent_clear, pad=0.0):
+            eu_l, eu_r = ent_clear[0], ent_clear[1]
+            if (eu_l - 0.25) - (-hu + 0.28) >= 2.4:
+                south_wings.append((-hu + 0.28, eu_l - 0.25))
+            if (hu - 0.28) - (eu_r + 0.25) >= 2.4:
+                south_wings.append((eu_r + 0.25, hu - 0.28))
+        else:
+            south_wings = [(-hu + 0.28, hu - 0.28)]
+    elif req_stairs >= 2:
         # Opposite-end dual evacuation stairwells along North exterior wall (never block South main entrance!)
         s1_u0 = -hu + 0.15
         s1_u1 = s1_u0 + stair_len
@@ -602,6 +631,9 @@ def build_building_interior(
     # Build hole polygons for upper-floor slab cutouts
     stair_holes = [_rect_poly_local(b[0], b[1], b[2], b[3], origin, u_dir, v_dir) for b in stair_boxes]
     elev_holes = [_rect_poly_local(b[0], b[1], b[2], b[3], origin, u_dir, v_dir) for b in elev_boxes]
+    if _out_holes is not None:
+        for hpoly in stair_holes + elev_holes:
+            _out_holes.append((hpoly, total_height))
 
     global_f = 0
     for tm in tiers_meta:
@@ -627,19 +659,20 @@ def build_building_interior(
             wall_h = max(1.9, (zf + fh - slab_thickness * 0.5) - z_wall0)
 
             # 1. Floor slab with real cutouts for ALL stairwells & ALL elevators
-            slab_poly = t_inner
-            if global_f > 0:
-                for sh in stair_holes:
-                    slab_poly = slab_poly.difference(sh)
-                for eh in elev_holes:
-                    slab_poly = slab_poly.difference(eh)
-            if slab_poly.geom_type == "MultiPolygon":
-                slab_poly = max(slab_poly.geoms, key=lambda g: g.area)
-            slab_h = 0.18 if global_f == 0 else slab_thickness
-            slab_m = trimesh.creation.extrude_polygon(orient(slab_poly, sign=1.0), height=slab_h)
-            slab_m.apply_translation([0, 0, zf if global_f == 0 else zf - slab_thickness * 0.5])
-            add_mesh(slab_m, m_slab, tag="int_slab")
-            stats["slabs_built"] += 1
+            if not skip_slabs:
+                slab_poly = t_inner
+                if global_f > 0:
+                    for sh in stair_holes:
+                        slab_poly = slab_poly.difference(sh)
+                    for eh in elev_holes:
+                        slab_poly = slab_poly.difference(eh)
+                if slab_poly.geom_type == "MultiPolygon":
+                    slab_poly = max(slab_poly.geoms, key=lambda g: g.area)
+                slab_h = 0.18 if global_f == 0 else slab_thickness
+                slab_m = trimesh.creation.extrude_polygon(orient(slab_poly, sign=1.0), height=slab_h)
+                slab_m.apply_translation([0, 0, zf if global_f == 0 else zf - slab_thickness * 0.5])
+                add_mesh(slab_m, m_slab, tag="int_slab")
+                stats["slabs_built"] += 1
 
             # 2. All 4-sided enclosed stairwells (GB 50016 §6.4.2 / GB 55037 §7.1.8)
             for st_u0, st_u1, sv0, sv1 in stair_boxes:
@@ -828,15 +861,211 @@ def build_building_interior(
             global_f += 1
 
     # Top ceiling/roof slab
-    top_tm = tiers_meta[-1]
-    top_cp = top_tm.get("core_poly", top_tm["poly"]).buffer(-0.20, join_style=2)
-    if top_cp.is_empty:
-        top_cp = top_tm["poly"]
-    if top_cp.geom_type == "MultiPolygon":
-        top_cp = max(top_cp.geoms, key=lambda g: g.area)
-    ceil_m = trimesh.creation.extrude_polygon(orient(top_cp, sign=1.0), height=slab_thickness)
-    ceil_m.apply_translation([0, 0, top_tm["z1"] - slab_thickness])
-    add_mesh(ceil_m, m_slab, tag="int_ceiling")
-    stats["slabs_built"] += 1
+    if not skip_top_ceiling:
+        top_tm = tiers_meta[-1]
+        top_cp = top_tm.get("core_poly", top_tm["poly"]).buffer(-0.20, join_style=2)
+        if top_cp.is_empty:
+            top_cp = top_tm["poly"]
+        if top_cp.geom_type == "MultiPolygon":
+            top_cp = max(top_cp.geoms, key=lambda g: g.area)
+        ceil_m = trimesh.creation.extrude_polygon(orient(top_cp, sign=1.0), height=slab_thickness)
+        ceil_m.apply_translation([0, 0, top_tm["z1"] - slab_thickness])
+        add_mesh(ceil_m, m_slab, tag="int_ceiling")
+        stats["slabs_built"] += 1
 
     return stats
+
+
+def _build_zoned_building_interior(
+    master_scene: trimesh.Scene,
+    building_id: str,
+    tiers_meta: Sequence[Dict[str, Any]],
+    zoned_volumes: Sequence[Dict[str, Any]],
+    mat_bundle: Optional[Dict[str, Any]] = None,
+    include_elevator: bool = True,
+    slab_thickness: float = 0.22,
+    wall_thickness: float = 0.14,
+    glass_alpha: float = 0.17,
+    interior_plan: Optional[Any] = None,
+    building_type: str = "public",
+    place_furniture: bool = False,
+) -> Dict[str, Any]:
+    """分区域不同高度建筑专用室内装配：
+    1. 对每个互不重叠的等高子体量分别布局核心筒/走廊/房间/家具（高塔与独立次塔配核心筒，低区退台翼满铺房间）；
+    2. 按建筑实际水平切片统一浇筑连续无缝楼板，并精准抠除所有子体量的楼梯井与电梯井洞口；
+    3. 跳过单栈顶板（由 assembler.py 的 add_roof_slab 为每个退台与顶层统一封顶）。
+    """
+    m_slab = trimesh.visual.material.PBRMaterial(baseColorFactor=[0.84, 0.82, 0.78, 1.0], metallicFactor=0.0, roughnessFactor=0.82)
+    all_holes: List[Tuple[Polygon, float]] = []
+
+    agg: Dict[str, Any] = {
+        "floors_built": 0,
+        "slabs_built": 0,
+        "stair_flights_built": 0,
+        "stair_windows_built": 0,
+        "stair_win_area_m2_per_floor": 0.0,
+        "stair_enclosed": True,
+        "floor_area_m2": round(float(tiers_meta[0]["poly"].area), 1) if tiers_meta else 0.0,
+        "req_stairs": 0,
+        "stairs_count": 0,
+        "req_elevators": 0,
+        "elevators_count": 0,
+        "elevator_stops": 0,
+        "main_entrance_blocked": False,
+        "rooms_built": 0,
+        "door_frames_built": 0,
+        "walls_snapped_to_piers": 0,
+        "wall_window_conflicts": 0,
+        "core_position": "zoned_multi_volume",
+        "elevator_position": str(getattr(interior_plan, "elevator_position", "beside_stair") or "beside_stair") if include_elevator else "none",
+        "corridor_style": "auto",
+        "corridor_width_m": 0.0,
+        "room_door_width_m": 1.0,
+        "double_loaded": False,
+        "furniture_items": 0,
+        "empty_rooms": 0,
+        "ac_units_interior": 0,
+        "room_types": {},
+        "zoned_sub_volumes_built": 0,
+        "zoned_sub_volume_rooms": {},
+        "expected_stair_windows": 0,
+        "expected_stair_flights": 0,
+    }
+
+    # 1. 逐子体量构建室内核心筒、走廊、隔间与家具（跳过各自独立楼板，统一由 Step 2 连续铺板）
+    for vol in zoned_volumes:
+        # 悬空连廊作为开敞玻璃空中通道，保留由 Step 2 统一浇筑的连续通透楼板，不切分为封闭隔间
+        if vol.get("is_skybridge", False):
+            agg["zoned_sub_volumes_built"] += 1
+            agg["zoned_sub_volume_rooms"][vol["zone_id"]] = 0
+            continue
+        v_poly: Polygon = vol["poly"]
+        v_base_z = float(vol.get("base_z_m", 0.0))
+        v_h = float(vol["height_m"])
+        # 收集所有与该子体量空间重叠的楼层标高，保证隔墙与整栋楼板严丝合缝
+        floor_map: Dict[float, Tuple[float, Dict[str, Any]]] = {}
+        for tm in tiers_meta:
+            if tm["z0"] >= v_h - 0.5 or tm["z1"] <= v_base_z + 0.5:
+                continue
+            if tm["poly"].intersection(v_poly).area < 2.0:
+                continue
+            fh = float(tm["actual_fh"])
+            for f_i in range(tm["n_floors"]):
+                zf = round(tm["z0"] + f_i * fh, 3)
+                if zf >= v_base_z - 0.25 and zf + 0.5 < v_h and zf not in floor_map:
+                    floor_map[zf] = (fh, tm)
+
+        if not floor_map:
+            continue
+
+        # 构造子体量专属的 sub_tiers_meta
+        sub_tiers: List[Dict[str, Any]] = []
+        for s_idx, (zf, (fh, parent_tm)) in enumerate(sorted(floor_map.items())):
+            inter_core = v_poly.intersection(parent_tm.get("core_poly", parent_tm["poly"]))
+            if inter_core.is_empty:
+                inter_core = v_poly
+            if inter_core.geom_type == "MultiPolygon":
+                inter_core = max(inter_core.geoms, key=lambda g: g.area)
+            # 筛选落在该子体量外边界上的父外墙边（用于隔墙对齐窗间柱 & 主入口识别）
+            v_bnd = v_poly.boundary.buffer(0.35)
+            rel_edges = [
+                e for e in parent_tm.get("edges", [])
+                if e.get("is_main") or v_bnd.contains(Polygon([e["p0"], e["p1"], e["p1"] + 0.01]).centroid)
+            ]
+            sub_tiers.append({
+                "tier_idx": s_idx,
+                "z0": zf,
+                "z1": round(zf + fh, 3),
+                "inset_m": 0.0,
+                "poly": orient(v_poly, sign=1.0),
+                "core_poly": orient(inter_core, sign=1.0),
+                "n_floors": 1,
+                "actual_fh": fh,
+                "floor_zs": [zf, round(zf + fh, 3)],
+                "edges": rel_edges or parent_tm.get("edges", []),
+            })
+
+        sub_stats = build_building_interior(
+            master_scene,
+            f"{building_id}_z{vol['vol_idx']}",
+            sub_tiers,
+            mat_bundle=mat_bundle,
+            include_elevator=include_elevator and bool(vol["needs_core"]),
+            slab_thickness=slab_thickness,
+            wall_thickness=wall_thickness,
+            glass_alpha=glass_alpha,
+            interior_plan=interior_plan,
+            building_type=building_type,
+            place_furniture=place_furniture,
+            zoned_volumes=None,
+            skip_slabs=True,
+            skip_top_ceiling=True,
+            allow_cores=bool(vol["needs_core"]),
+            _out_holes=all_holes,
+        )
+
+        agg["zoned_sub_volumes_built"] += 1
+        agg["zoned_sub_volume_rooms"][vol["zone_id"]] = sub_stats["rooms_built"]
+        sub_fl_n = int(sub_stats.get("floors_built", 0))
+        sub_st_n = int(sub_stats.get("stairs_count", 0))
+        if sub_st_n > 0:
+            agg["expected_stair_windows"] += max(1, sub_fl_n) * sub_st_n
+            agg["expected_stair_flights"] += max(0, sub_fl_n - 1) * 2 * sub_st_n
+        for k in (
+            "stair_flights_built", "stair_windows_built", "req_stairs", "stairs_count",
+            "req_elevators", "elevators_count", "elevator_stops", "rooms_built",
+            "door_frames_built", "walls_snapped_to_piers", "wall_window_conflicts",
+            "furniture_items", "empty_rooms", "ac_units_interior",
+        ):
+            agg[k] += int(sub_stats.get(k, 0))
+        if sub_stats.get("stair_win_area_m2_per_floor", 0.0) > agg["stair_win_area_m2_per_floor"]:
+            agg["stair_win_area_m2_per_floor"] = sub_stats["stair_win_area_m2_per_floor"]
+        if sub_stats.get("corridor_width_m", 0.0) > agg["corridor_width_m"]:
+            agg["corridor_width_m"] = sub_stats["corridor_width_m"]
+        if sub_stats.get("double_loaded"):
+            agg["double_loaded"] = True
+        if sub_stats.get("main_entrance_blocked"):
+            agg["main_entrance_blocked"] = True
+        for rt, rc in sub_stats.get("room_types", {}).items():
+            agg["room_types"][rt] = agg["room_types"].get(rt, 0) + rc
+
+    # 2. 按整栋水平切片统一浇筑无缝楼板（自动抠除所有核心筒洞口）
+    slab_cnt = 0
+    unique_floor_zs = set()
+    for tm in tiers_meta:
+        cp_raw = tm.get("core_poly", tm["poly"])
+        t_inner = cp_raw.buffer(-0.22, join_style=2)
+        if t_inner.is_empty:
+            t_inner = cp_raw
+        if t_inner.geom_type == "MultiPolygon":
+            t_inner = max(t_inner.geoms, key=lambda g: g.area)
+        fh = float(tm["actual_fh"])
+        for f in range(tm["n_floors"]):
+            zf = round(tm["z0"] + f * fh, 3)
+            unique_floor_zs.add(zf)
+            slab_poly = t_inner
+            if zf > 0.1:
+                for hpoly, hz_max in all_holes:
+                    if zf < hz_max - 0.2 and slab_poly.intersects(hpoly):
+                        slab_poly = slab_poly.difference(hpoly)
+            if slab_poly.is_empty:
+                continue
+            polys_out = [slab_poly] if slab_poly.geom_type == "Polygon" else (
+                list(slab_poly.geoms) if slab_poly.geom_type == "MultiPolygon" else []
+            )
+            slab_h = 0.18 if zf < 0.1 else slab_thickness
+            for sp in polys_out:
+                if sp.area < 1.0:
+                    continue
+                sm = trimesh.creation.extrude_polygon(orient(sp, sign=1.0), height=slab_h)
+                sm.apply_translation([0, 0, zf if zf < 0.1 else zf - slab_thickness * 0.5])
+                uvs = recompute_world_box_uv(sm, 1.0, 1.0, 1.0, uv_scale=2.0)
+                sm.visual = trimesh.visual.TextureVisuals(uv=uvs, material=m_slab)
+                slab_cnt += 1
+                k = f"{building_id}_zint_slab_{slab_cnt}"
+                master_scene.geometry[k] = sm
+                master_scene.graph.update(frame_to=f"{k}_n", matrix=np.eye(4), geometry=k)
+
+    agg["floors_built"] = len(unique_floor_zs)
+    agg["slabs_built"] = slab_cnt
+    return agg

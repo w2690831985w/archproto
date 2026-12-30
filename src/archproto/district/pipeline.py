@@ -21,6 +21,7 @@ import yaml
 from matplotlib.patches import Rectangle
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 from archproto.assets.library import AssetLibrary, ParametricModuleRecipe
 from archproto.assets.materials import MaterialLibrary
@@ -35,6 +36,12 @@ from archproto.compliance.schemas import (
 from archproto.config import ArchProtoConfig
 from archproto.geometry.assembler import apply_functional_layout, assemble_building_shell
 from archproto.geometry.exporter import export_tile_dual_lod
+from archproto.geometry.height_zones import (
+    HeightZoneSpec,
+    HeightZoningPlan,
+    parse_height_zoning_prompt,
+    resolve_height_zones,
+)
 from archproto.llm import HeuristicBackend, LLMBackend, create_llm_backend
 
 
@@ -110,12 +117,14 @@ def _assemble_and_export_tile_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
             include_elevator=bool(payload.get("include_elevator", True)),
             glass_alpha=float(payload.get("glass_alpha", 1.0)),
             place_furniture=bool(payload.get("place_furniture", False)),
+            height_zones=c.get("height_zones"),
         )
         audit = apply_functional_layout(
             tile_scene, c["id"], c["footprint"], c["height"], g_fin, l_fin, ml, shell_meta=meta, plausibility_ctx=pctx
         )
         audit["zone_code"] = c["zone_code"]
         audit["archetype"] = c["archetype"]
+        audit["zoning_source"] = c.get("zoning_source", "none")
         audits.append(audit)
 
         if req_ent in ("S", "N", "E", "W"):
@@ -187,6 +196,7 @@ def _assemble_and_export_tile_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
                 include_elevator=bool(payload.get("include_elevator", True)),
                 glass_alpha=int_ga,
                 place_furniture=bool(payload.get("place_furniture", False)),
+                height_zones=c.get("height_zones"),
             )
             apply_functional_layout(
                 int_scene, c["id"], c["footprint"], c["height"], g_fin, l_fin, ml, shell_meta=meta_i, plausibility_ctx=pctx
@@ -225,6 +235,11 @@ class ArchDistrictPipeline:
 
     FIELD_ALIASES = {
         "bldg_id": ("bldg_id", "building_id", "building_i", "id", "name", "fid"),
+        "zone_id": ("zone_id", "part_id", "sub_id", "wing_id"),
+        "base_z": ("base_z", "base_z_m", "z_min", "elev_min", "bottom_z", "min_z"),
+        "zone_kind": ("zone_kind", "part_kind", "is_bridge"),
+        "zone_priority": ("priority", "zone_prio"),
+        "zone_color": ("zone_color", "color_hex"),
         "height": ("height", "height_m", "bldg_h", "total_heig", "h"),
         "floors": ("floors", "num_floors", "floor_cnt", "stories"),
         "landuse": ("landuse", "land_use", "lu_code", "usage", "type"),
@@ -302,6 +317,7 @@ class ArchDistrictPipeline:
 
         bldg_path = self._resolve_path(base_dir, in_cfg.get("buildings_gis"))
         zones_path = self._resolve_path(base_dir, in_cfg.get("zones_gis"))
+        hz_path = self._resolve_path(base_dir, in_cfg.get("height_zones_gis"))
         if not bldg_path or not bldg_path.exists():
             raise FileNotFoundError(f"找不到建筑矢量底图: {bldg_path}")
 
@@ -326,6 +342,15 @@ class ArchDistrictPipeline:
             if gdf_b.crs is not None and gdf_z.crs is not None and gdf_z.crs != gdf_b.crs:
                 gdf_z = gdf_z.to_crs(gdf_b.crs)
 
+        gdf_hz = None
+        if hz_path and hz_path.exists():
+            try:
+                gdf_hz = gpd.read_file(hz_path, encoding="utf-8")
+            except Exception:
+                gdf_hz = gpd.read_file(hz_path)
+            if gdf_b.crs is not None and gdf_hz.crs is not None and gdf_hz.crs != gdf_b.crs:
+                gdf_hz = gdf_hz.to_crs(gdf_b.crs)
+
         valid_geoms = [g.buffer(0) for g in gdf_b.geometry if g is not None and not g.is_empty]
         b_arr = np.array([g.bounds for g in valid_geoms], dtype=float)
         minx, miny = float(b_arr[:, 0].min()), float(b_arr[:, 1].min())
@@ -343,7 +368,8 @@ class ArchDistrictPipeline:
         granularity = proj.get("plan_granularity", "hybrid")
         first_arch = next(iter(archetypes.keys()))
 
-        cases, used_ids = [], set()
+        # 预解析每行记录，并将同 bldg_id 且相邻/重叠或含 zone_id 的多行矢量分区合并为一栋分区域高度建筑
+        raw_records: List[Dict[str, Any]] = []
         for idx, row in gdf_b.iterrows():
             geom = row.geometry
             if geom is None or geom.is_empty:
@@ -357,27 +383,14 @@ class ArchDistrictPipeline:
             poly_clean = orient(geom.simplify(0.02, preserve_topology=True), sign=1.0)
             local_xy = [[round(float(x) - ox, 4), round(float(y) - oy, 4)] for x, y in list(poly_clean.exterior.coords)[:-1]]
             local_poly = Polygon(local_xy)
-            cen_local = local_poly.centroid
 
             def _get(k: str, default: Any = "") -> Any:
                 c = col_map.get(k)
                 return row[c] if c is not None else default
 
-            raw_id = self._clean_str(_get("bldg_id"), f"B_{idx + 1:04d}")
+            explicit_raw_id = self._clean_str(_get("bldg_id"), "")
+            raw_id = explicit_raw_id or f"B_{idx + 1:04d}"
             safe_id = re.sub(r"[^A-Za-z0-9_]", "_", raw_id)
-            if safe_id in used_ids:
-                safe_id = f"{safe_id}_{idx + 1}"
-            used_ids.add(safe_id)
-
-            zone_code = "DEFAULT_ZONE"
-            if gdf_z is not None and "zone_code" in gdf_z.columns:
-                hits = gdf_z[gdf_z.geometry.contains(poly_clean.centroid)]
-                if len(hits) > 0:
-                    zone_code = str(hits.iloc[0]["zone_code"])
-                else:
-                    inter_areas = gdf_z.geometry.intersection(poly_clean).area
-                    if float(inter_areas.max()) > 0.1:
-                        zone_code = str(gdf_z.iloc[int(inter_areas.idxmax())]["zone_code"])
 
             height_m: Optional[float] = None
             try:
@@ -391,6 +404,244 @@ class ArchDistrictPipeline:
                     height_m = round(max(3.5, float(_get("floors", 4.0)) * 3.4), 2)
                 except Exception:
                     height_m = 18.0
+
+            z_prio = 0
+            try:
+                pv = _get("zone_priority", 0)
+                if pv != "" and pv is not None and not (isinstance(pv, float) and math.isnan(pv)):
+                    z_prio = int(float(pv))
+            except Exception:
+                z_prio = 0
+
+            base_z_m = 0.0
+            try:
+                bzv = _get("base_z", 0.0)
+                if bzv != "" and bzv is not None and not (isinstance(bzv, float) and math.isnan(bzv)):
+                    base_z_m = max(0.0, round(float(bzv), 2))
+            except Exception:
+                base_z_m = 0.0
+
+            raw_zk = self._clean_str(_get("zone_kind"), "auto").lower()
+            z_kind = "skybridge" if raw_zk in ("skybridge", "bridge", "corridor", "true", "1") else ("solid" if raw_zk == "solid" else "auto")
+
+            raw_records.append({
+                "idx": idx,
+                "row": row,
+                "explicit_id": bool(explicit_raw_id),
+                "safe_id": safe_id,
+                "poly_clean": poly_clean,
+                "local_xy": local_xy,
+                "local_poly": local_poly,
+                "base_z_m": base_z_m,
+                "height_m": height_m,
+                "zone_kind": z_kind,
+                "zone_id": self._clean_str(_get("zone_id"), ""),
+                "zone_priority": z_prio,
+                "zone_color": self._clean_str(_get("zone_color"), ""),
+                "roof_type": self._clean_str(_get("roof_type"), ""),
+            })
+
+        # 按 explicit safe_id 分组：同 ID 且相交/接触(<=0.5m)或指定 zone_id 的行归并为多区域高度建筑
+        grouped_records: List[Tuple[str, List[Dict[str, Any]]]] = []
+        id_buckets: Dict[str, List[Dict[str, Any]]] = {}
+        order_keys: List[Tuple[str, int]] = []
+        for rec in raw_records:
+            if rec["explicit_id"]:
+                if rec["safe_id"] not in id_buckets:
+                    id_buckets[rec["safe_id"]] = []
+                    order_keys.append(("bucket", len(order_keys)))
+                id_buckets[rec["safe_id"]].append(rec)
+            else:
+                order_keys.append(("single", rec["idx"]))
+
+        used_ids: set = set()
+        seen_buckets: set = set()
+        for rec in raw_records:
+            if rec["explicit_id"]:
+                sid = rec["safe_id"]
+                if sid in seen_buckets:
+                    continue
+                seen_buckets.add(sid)
+                grp = id_buckets[sid]
+                if len(grp) >= 2:
+                    has_explicit_zone = any(r["zone_id"] for r in grp)
+                    # 检查组内是否空间相邻/重叠
+                    is_connected = has_explicit_zone
+                    if not is_connected:
+                        for i_a in range(len(grp)):
+                            for i_b in range(i_a + 1, len(grp)):
+                                if grp[i_a]["local_poly"].distance(grp[i_b]["local_poly"]) <= 0.5:
+                                    is_connected = True
+                                    break
+                            if is_connected:
+                                break
+                    if is_connected:
+                        used_ids.add(sid)
+                        grouped_records.append((sid, grp))
+                    else:
+                        for r in grp:
+                            uid = sid if sid not in used_ids else f"{sid}_{r['idx'] + 1}"
+                            used_ids.add(uid)
+                            grouped_records.append((uid, [r]))
+                else:
+                    uid = sid if sid not in used_ids else f"{sid}_{rec['idx'] + 1}"
+                    used_ids.add(uid)
+                    grouped_records.append((uid, grp))
+            else:
+                uid = rec["safe_id"]
+                if uid in used_ids:
+                    uid = f"{uid}_{rec['idx'] + 1}"
+                used_ids.add(uid)
+                grouped_records.append((uid, [rec]))
+
+        # 若提供了独立高度分区矢量层 height_zones_gis，预解析其本地多边形
+        hz_layer_items: List[Dict[str, Any]] = []
+        if gdf_hz is not None:
+            hz_col_map = self._resolve_cols(list(gdf_hz.columns))
+            for h_idx, h_row in gdf_hz.iterrows():
+                hg = h_row.geometry
+                if hg is None or hg.is_empty:
+                    continue
+                hg = hg.buffer(0)
+                if isinstance(hg, MultiPolygon):
+                    hg = max(hg.geoms, key=lambda g: g.area)
+                if not isinstance(hg, Polygon) or hg.area < 2.0:
+                    continue
+                h_clean = orient(hg.simplify(0.02, preserve_topology=True), sign=1.0)
+                h_local_xy = [[round(float(x) - ox, 4), round(float(y) - oy, 4)] for x, y in list(h_clean.exterior.coords)[:-1]]
+                h_local_poly = Polygon(h_local_xy)
+
+                def _hget(k: str, default: Any = "") -> Any:
+                    c = hz_col_map.get(k)
+                    return h_row[c] if c is not None else default
+
+                hh: Optional[float] = None
+                try:
+                    hv = float(_hget("height", float("nan")))
+                    if not math.isnan(hv) and hv > 2.8:
+                        hh = round(hv, 2)
+                except Exception:
+                    pass
+                if hh is None:
+                    try:
+                        hh = round(max(3.5, float(_hget("floors", 4.0)) * 3.4), 2)
+                    except Exception:
+                        hh = 12.0
+
+                hp = 0
+                try:
+                    pv = _hget("zone_priority", 0)
+                    if pv != "" and pv is not None and not (isinstance(pv, float) and math.isnan(pv)):
+                        hp = int(float(pv))
+                except Exception:
+                    hp = 0
+
+                hbz = 0.0
+                try:
+                    bzv = _hget("base_z", 0.0)
+                    if bzv != "" and bzv is not None and not (isinstance(bzv, float) and math.isnan(bzv)):
+                        hbz = max(0.0, round(float(bzv), 2))
+                except Exception:
+                    hbz = 0.0
+                hzk_raw = self._clean_str(_hget("zone_kind"), "auto").lower()
+                hzk = "skybridge" if hzk_raw in ("skybridge", "bridge", "corridor", "true", "1") else ("solid" if hzk_raw == "solid" else "auto")
+
+                hz_layer_items.append({
+                    "bldg_id": re.sub(r"[^A-Za-z0-9_]", "_", self._clean_str(_hget("bldg_id"), "")) if self._clean_str(_hget("bldg_id"), "") else "",
+                    "zone_id": self._clean_str(_hget("zone_id"), f"hz_{h_idx + 1}"),
+                    "polygon": h_local_xy,
+                    "local_poly": h_local_poly,
+                    "base_z_m": hbz,
+                    "height_m": hh,
+                    "zone_kind": hzk,
+                    "priority": hp,
+                    "color_hex": self._clean_str(_hget("zone_color"), ""),
+                    "roof_type": self._clean_str(_hget("roof_type"), "") or None,
+                })
+
+        cases = []
+        for safe_id, grp in grouped_records:
+            rep_rec = max(grp, key=lambda r: (r["height_m"], r["local_poly"].area))
+            row = rep_rec["row"]
+            idx = rep_rec["idx"]
+
+            def _get(k: str, default: Any = "") -> Any:
+                c = col_map.get(k)
+                return row[c] if c is not None else default
+
+            height_zones_out: Optional[List[Dict[str, Any]]] = None
+            zoning_source = "none"
+
+            if len(grp) >= 2:
+                # Input Mode 1A: 同一建筑在矢量底图中绘制了多个不同高度分区
+                u_poly_world = unary_union([r["poly_clean"].buffer(1e-3, join_style=2) for r in grp]).buffer(-1e-3, join_style=2)
+                if isinstance(u_poly_world, MultiPolygon):
+                    u_poly_world = max(u_poly_world.geoms, key=lambda g: g.area)
+                poly_clean = orient(u_poly_world.simplify(0.02, preserve_topology=True), sign=1.0)
+                local_xy = [[round(float(x) - ox, 4), round(float(y) - oy, 4)] for x, y in list(poly_clean.exterior.coords)[:-1]]
+                local_poly = Polygon(local_xy)
+                height_m = round(max(r["height_m"] for r in grp), 2)
+                height_zones_out = [
+                    HeightZoneSpec(
+                        zone_id=r["zone_id"] or f"part_{gi + 1}",
+                        polygon=r["local_xy"],
+                        base_z_m=r.get("base_z_m", 0.0),
+                        height_m=r["height_m"],
+                        zone_kind=r.get("zone_kind", "auto"),
+                        priority=r["zone_priority"],
+                        roof_type=ROOF_TYPE_ALIASES.get(r["roof_type"].lower(), r["roof_type"]) if r["roof_type"] else None,
+                        color_hex=r["zone_color"],
+                    ).model_dump()
+                    for gi, r in enumerate(grp)
+                ]
+                zoning_source = "vector_multi_row"
+            else:
+                poly_clean = rep_rec["poly_clean"]
+                local_xy = rep_rec["local_xy"]
+                local_poly = rep_rec["local_poly"]
+                height_m = rep_rec["height_m"]
+
+            # Input Mode 1B: 独立高度分区矢量图层 height_zones_gis 匹配
+            if height_zones_out is None and hz_layer_items:
+                matched_hz = [
+                    it for it in hz_layer_items
+                    if (it["bldg_id"] and it["bldg_id"] == safe_id)
+                    or (not it["bldg_id"] and local_poly.intersects(it["local_poly"]) and local_poly.intersection(it["local_poly"]).area >= 2.0)
+                ]
+                if len(matched_hz) >= 2:
+                    height_zones_out = [
+                        HeightZoneSpec(
+                            zone_id=it["zone_id"],
+                            polygon=it["polygon"],
+                            base_z_m=it.get("base_z_m", 0.0),
+                            height_m=it["height_m"],
+                            zone_kind=it.get("zone_kind", "auto"),
+                            priority=it["priority"],
+                            roof_type=ROOF_TYPE_ALIASES.get(it["roof_type"].lower(), it["roof_type"]) if it["roof_type"] else None,
+                            color_hex=it["color_hex"],
+                        ).model_dump()
+                        for it in matched_hz
+                    ]
+                    height_m = round(max(it["height_m"] for it in matched_hz), 2)
+                    u_hz = unary_union([it["local_poly"].buffer(1e-3, join_style=2) for it in matched_hz]).buffer(-1e-3, join_style=2)
+                    if isinstance(u_hz, MultiPolygon):
+                        u_hz = max(u_hz.geoms, key=lambda g: g.area)
+                    if isinstance(u_hz, Polygon) and u_hz.area >= 4.0:
+                        local_poly = orient(u_hz.simplify(0.02, preserve_topology=True), sign=1.0)
+                        local_xy = [[round(float(x), 4), round(float(y), 4)] for x, y in list(local_poly.exterior.coords)[:-1]]
+                    zoning_source = "vector_zones_layer"
+
+            cen_local = local_poly.centroid
+
+            zone_code = "DEFAULT_ZONE"
+            if gdf_z is not None and "zone_code" in gdf_z.columns:
+                hits = gdf_z[gdf_z.geometry.contains(poly_clean.centroid)]
+                if len(hits) > 0:
+                    zone_code = str(hits.iloc[0]["zone_code"])
+                else:
+                    inter_areas = gdf_z.geometry.intersection(poly_clean).area
+                    if float(inter_areas.max()) > 0.1:
+                        zone_code = str(gdf_z.iloc[int(inter_areas.idxmax())]["zone_code"])
 
             landuse = self._clean_str(_get("landuse"), "")
             explicit_group = self._clean_str(_get("group"), "")
@@ -456,6 +707,36 @@ class ArchDistrictPipeline:
             if isinstance(ov.get("fixed_attrs"), dict):
                 fixed_attrs.update(ov["fixed_attrs"])
 
+            # Input Mode 1C & Input Mode 2: design_attrs / overrides 中的 height_zones、height_zoning 或结构化提示词
+            if height_zones_out is None:
+                raw_hz_list = ov.get("height_zones") or fixed_attrs.get("height_zones")
+                raw_hz_plan = ov.get("height_zoning") or fixed_attrs.get("height_zoning")
+                raw_hz_prompt = ov.get("height_zoning_prompt") or fixed_attrs.get("height_zoning_prompt") or row_prompt or ov.get("prompt")
+                if isinstance(raw_hz_list, list) and len(raw_hz_list) >= 2:
+                    hz_specs = [HeightZoneSpec.model_validate(z) for z in raw_hz_list]
+                    height_zones_out = [z.model_dump() for z in hz_specs]
+                    height_m = round(max(z.height_m for z in hz_specs), 2)
+                    zoning_source = "explicit_json_zones"
+                elif isinstance(raw_hz_plan, dict):
+                    hz_plan = HeightZoningPlan.model_validate(raw_hz_plan)
+                    hz_specs, union_fp = resolve_height_zones(hz_plan, footprint_xy=local_xy)
+                    height_zones_out = [z.model_dump() for z in hz_specs]
+                    local_xy = union_fp
+                    local_poly = Polygon(local_xy)
+                    cen_local = local_poly.centroid
+                    height_m = round(max(z.height_m for z in hz_specs), 2)
+                    zoning_source = "structured_spec"
+                elif isinstance(raw_hz_prompt, str) and raw_hz_prompt.strip():
+                    parsed_plan = parse_height_zoning_prompt(raw_hz_prompt, footprint_xy=local_xy, base_height=height_m)
+                    if parsed_plan is not None:
+                        hz_specs, union_fp = resolve_height_zones(parsed_plan, footprint_xy=local_xy)
+                        height_zones_out = [z.model_dump() for z in hz_specs]
+                        local_xy = union_fp
+                        local_poly = Polygon(local_xy)
+                        cen_local = local_poly.centroid
+                        height_m = round(max(z.height_m for z in hz_specs), 2)
+                        zoning_source = "structured_prompt"
+
             h_band = self._height_band(height_m)
             bucket_key = f"UNIQUE::{safe_id}" if force_unique else f"{arch_name}__{h_band}"
             cases.append({
@@ -468,6 +749,8 @@ class ArchDistrictPipeline:
                 "variants": 1 if force_unique else max(1, min(5, int(arch.get("variants", 2)))),
                 "micro_variation": arch.get("micro_variation", {"color_luma_jitter": 0.04, "shuffle_pilaster": False}),
                 "fixed_attrs": fixed_attrs,
+                "height_zones": height_zones_out,
+                "zoning_source": zoning_source,
             })
 
         buckets: Dict[str, List[Dict[str, Any]]] = {}

@@ -47,6 +47,24 @@ Polygon layer containing a string attribute `zone_code` (e.g. `HISTORIC_CORE`, `
 
 All exported tiles in `tiles_hq/*.glb` and `tiles_lite/*.glb` share the exact same `origin_offset_xy` and glTF Y-up convention (`glTF_X = X - ox, glTF_Z = -(Y - oy), glTF_Y = Z`), allowing batch drag-and-drop into Blender, Three.js, Cesium, or UE with zero spatial drift.
 
+## 5. Multi-Zone Building Heights & Elevated Skybridges (Zoned Massing)
+
+ArchProto supports stepped multi-height buildings and **elevated skybridges / suspended corridors** (e.g., L-shaped buildings with two wings at different heights, multi-bend polylines, two 1/4-overlapping rectangles, U-shaped twin towers, and twin towers linked by a mid-air skybridge) via generalized horizontal level-slicing (`archproto.geometry.height_zones`) with zero internal seam walls, structural underside soffit decks/beams, and exposed-edge parapets. Two control input modes are supported:
+
+1. **Fine-Grained Vector Regions (`buildings_gis` / `height_zones_gis`)**:
+   - **Shared `bldg_id` multi-row polygons** in `buildings_gis` (adjacent/overlapping rows or rows carrying `zone_id` / `part_id` auto-merge into one zoned building).
+   - **Additional optional columns** for zoned & skybridge control:
+     - `zone_id` (aliases: `part_id`, `sub_id`, `wing_id`): Sub-region identifier.
+     - `base_z` (aliases: `base_z_m`, `z_min`, `elev_min`, `bottom_z`, `min_z`, default `0.0`): Bottom elevation in meters. Setting `base_z > 0.5` (with `height > base_z + 2.2`) creates an **elevated skybridge / suspended corridor** spanning `[base_z, height]`.
+     - `zone_kind` (aliases: `part_kind`, `is_bridge`): `auto | solid | skybridge` (auto-inferred `skybridge` when `base_z > 0.5`).
+     - `priority` (`zone_prio`), `zone_color` (`color_hex`), `roof_type`: Optional per-zone overrides.
+   - **Separate `inputs.height_zones_gis` layer** in `district.yaml` (supports all columns above, matched by `bldg_id` or spatial overlap), or explicit `height_zones` list inside `design_attrs` JSON / `overrides.<id>`.
+2. **Structured Prompt / Spec (`HeightZoningPlan`)**:
+   - Structured `height_zoning` dict in `overrides.<id>` or `design_attrs` supporting `l_shape`, `polyline`, `overlapping_rects`, `twin_towers_skybridge`, `strip_split`, `explicit_polygons`, plus an optional `skybridges` list (`{x, y, w, d, base_z_m, height_m}`) attachable to any mode.
+   - Natural-language structured prompts in `prompt` / `height_zoning_prompt` (e.g., `"L型两段，长段24米，短段12米"`, `"三折折线型建筑，宽10米，各段高12m、26m、16m"`, `"两个四分之一重叠矩形，16x12m，低区11米，高区25米"`, `"双塔悬空连廊，左塔28米，右塔24米，连廊14米到20米"`).
+3. **Rooftop Penthouse Policy**:
+   - Low-rise buildings (`height < 10.5m`, ≤ 2 floors) and high-tech / modern metal-curtain-wall buildings automatically omit protruding rooftop `penthouse_core` rooms (treating MEP/elevator rooms as internal); override explicitly with `fixed_attrs.rooftop_penthouse: true | false`.
+
 ---
 
 # ArchProto 输入规范 v1.0
@@ -97,3 +115,21 @@ ArchProto V6 采用单一统一输入格式：**`district.yaml` + GIS 矢量底�
 ## 4. 输出协议（`manifest.json`）
 
 `tiles_hq/*.glb` 与 `tiles_lite/*.glb` 中所有导出的瓦片均共享完全相同的 `origin_offset_xy` 与 glTF Y-up 坐标约定（`glTF_X = X - ox, glTF_Z = -(Y - oy), glTF_Y = Z`），支持零空间漂移批量拖入 Blender、Three.js、Cesium 或 UE。
+
+## 5. 建筑分区域不同高度与悬空连廊控制（Zoned Heights & Skybridges）
+
+ArchProto 通过广义水平等高面切片引擎（`archproto.geometry.height_zones`）支持单栋建筑不同区域设定不同高度及**悬空连廊**（如 L 型两段不同高、多折折线型每折控高、两个四分之一重叠矩形、U 型合院双塔、双塔架空悬空连廊等），自动消除内部交界墙，并在悬空底面铺设结构底板与钢梁、在退台外露边布设女儿墙与屋顶楼板。支持两种控制输入：
+
+1. **底面矢量图中画区域（精细控制，`buildings_gis` / `height_zones_gis`）**：
+   - 在 `buildings_gis` 中绘制多个共享同一 `bldg_id` 的相邻/重叠多边形（或填写 `zone_id`），管线自动合并为一栋分区高度建筑；
+   - **分块高度与悬空连廊专用列**：
+     - `zone_id`（别名：`part_id`, `sub_id`, `wing_id`）：子区域标识；
+     - `base_z`（别名：`base_z_m`, `z_min`, `elev_min`, `bottom_z`, `min_z`，默认 `0.0`）：区域底标高（米）。当 `base_z > 0.5` 且 `height > base_z + 2.2` 时自动生成 `[base_z, height]` 区间的**悬空连廊**；
+     - `zone_kind`（别名：`part_kind`, `is_bridge`）：`auto | solid | skybridge`（`base_z > 0.5` 时自动识别为 `skybridge`）；
+     - `priority`（`zone_prio`）、`zone_color`（`color_hex`）、`roof_type`：可选分区级覆写；
+   - 亦可在 `district.yaml` 中配置独立 `inputs.height_zones_gis` 图层，或在 `design_attrs` / `overrides.<id>` 中直接传入 `height_zones` 列表。
+2. **结构化提示词 / 规格（简单图形分区）**：
+   - 在 `overrides.<id>.height_zoning` 或 `design_attrs` 中使用 `HeightZoningPlan`（支持 `l_shape`、`polyline`、`overlapping_rects`、`twin_towers_skybridge`、`strip_split` 及任意模式附加 `skybridges` 列表）；
+   - 或在 `prompt` / `height_zoning_prompt` 中使用结构化提示词（如 `"L型两段，长段24米，短段12米"`、`"三折折线型建筑，宽10米，各段高12m、26m、16m"`、`"两个四分之一重叠矩形，16x12m，低区11米，高区25米"`、`"双塔悬空连廊，左塔28米，右塔24米，连廊14米到20米"`）。
+3. **屋顶电梯/配电房（`penthouse_core`）策略**：
+   - 低层建筑（`height < 10.5m`，≤ 2 层）与高科技/现代金属幕墙建筑默认不突出放置屋顶机房（视为内置设备层/无机房电梯）；可通过 `fixed_attrs.rooftop_penthouse: true | false` 显式覆写。

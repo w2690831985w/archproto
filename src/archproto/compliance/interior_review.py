@@ -57,7 +57,7 @@ def review_interior_layout(
 
     win_area_per_fl = float(stats.get("stair_win_area_m2_per_floor", 0.0))
     win_cnt = int(stats.get("stair_windows_built", 0))
-    exp_wins = max(1, total_floors) * max(1, stairs_cnt)
+    exp_wins = int(stats.get("expected_stair_windows") or (max(1, total_floors) * max(1, stairs_cnt)))
     win_ok = (win_cnt >= exp_wins) and (win_area_per_fl >= 1.0 or (win_area_per_fl * min(5, max(1, total_floors))) >= 2.0)
     checks["stair_exterior_window_gb"] = win_ok
     if not win_ok:
@@ -94,7 +94,7 @@ def review_interior_layout(
         issues.append(f"房间门洞净宽不足（当前 {door_w:.2f}m，建议 ≥ 0.90m）")
 
     # 7. Stair flights continuity across all stairwells
-    exp_flights = max(0, (total_floors - 1) * 2 * max(1, stairs_cnt))
+    exp_flights = int(stats["expected_stair_flights"]) if "expected_stair_flights" in stats else max(0, (total_floors - 1) * 2 * max(1, stairs_cnt))
     got_flights = int(stats.get("stair_flights_built", 0))
     flights_ok = got_flights >= exp_flights
     checks["stair_continuity_ok"] = flights_ok

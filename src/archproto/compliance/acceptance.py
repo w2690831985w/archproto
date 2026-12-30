@@ -47,18 +47,21 @@ def evaluate_plausibility_audit(
     else:
         add_chk("屋顶散热阵列", "PASS", f"{roof_kind}无需集中冷却塔")
 
-    if roof_kind == "flat_modern" and h >= 12.0:
+    if roof_kind == "flat_modern" and "penthouse_core" in layout.rooftop_features and h >= 10.5:
         pd = audit.get("penthouse_dims")
         if pd is not None:
             add_chk("出屋面核心筒", "PASS", f"{pd[0]}×{pd[1]}×{pd[2]}m")
         else:
             add_chk("出屋面核心筒", "WARN", "屋顶过于狭窄未能放置核心筒", 10)
     else:
-        add_chk("出屋面核心筒", "PASS", f"{roof_kind}/低层无需独立大机房")
+        reason = pctx.get("penthouse_omitted_reason") or f"{roof_kind}/低层无需独立大机房"
+        add_chk("出屋面核心筒", "PASS", reason)
 
     if roof_kind == "flat_modern":
         occ_r = float(audit.get("roof_occ_ratio", 0.0))
-        if 0.05 <= occ_r <= 0.72:
+        if not layout.rooftop_features:
+            add_chk("屋顶空间占用", "PASS", "洁净屋面(低层/设备内置)")
+        elif 0.05 <= occ_r <= 0.72:
             add_chk("屋顶空间占用", "PASS", f"主轴对齐占用率={occ_r * 100:.1f}%")
         elif occ_r > 0.72:
             add_chk("屋顶空间占用", "WARN", f"屋顶偏拥挤({occ_r * 100:.1f}%)", 6)

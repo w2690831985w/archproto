@@ -106,6 +106,33 @@ def enforce_engineering_compliance(
     }
 
 
+def should_omit_rooftop_penthouse(
+    total_height: float,
+    g_dict: Dict[str, Any],
+    fixed_attrs: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str]:
+    """判断该建筑是否无需在屋顶突出放置电梯/配电间（penthouse_core）：
+    1. 显式 fixed_attrs.rooftop_penthouse 可强制开启或关闭；
+    2. 低层建筑（H < 10.5m，通常 ≤ 2 层）无需出屋面电梯机房；
+    3. 高科技/现代幕墙建筑（metal_panel / 高金属度 / 科技赛博提示词）默认采用内置设备层与无机房电梯。
+    """
+    fa = fixed_attrs or {}
+    if fa.get("rooftop_penthouse") is True:
+        return False, ""
+    if fa.get("rooftop_penthouse") is False or fa.get("internal_penthouse") is True:
+        return True, "显式指定机房内置"
+    if total_height < 10.5:
+        return True, f"低层建筑(H={total_height:.1f}m≤2层)无需出屋面机房"
+
+    ms = g_dict.get("material_spec", {}) or {}
+    concept = str(g_dict.get("design_concept", "")).lower()
+    is_hightech_mat = (ms.get("wall_pattern") == "metal_panel") or (float(ms.get("metallic", 0.0)) >= 0.22)
+    is_hightech_kw = any(k in concept for k in ("科技", "高科技", "赛博", "未来", "无机房", "cyber", "high-tech", "hightech", "sleek", "mrl"))
+    if is_hightech_mat or is_hightech_kw:
+        return True, "高科技/现代幕墙建筑采用内置设备层与无机房电梯"
+    return False, ""
+
+
 def enforce_design_plausibility(
     grammar: BaseModel,
     layout: FunctionalLayoutPlan,
@@ -113,6 +140,7 @@ def enforce_design_plausibility(
     total_height: float,
     building_type: Optional[str] = None,
     climate_zone: Optional[str] = None,
+    fixed_attrs: Optional[Dict[str, Any]] = None,
 ) -> Tuple[BaseModel, FunctionalLayoutPlan, Dict[str, Any]]:
     DynCls = type(grammar)
     g_dict = grammar.model_dump()
@@ -228,7 +256,12 @@ def enforce_design_plausibility(
                 continue
             filtered_rf.append(rf)
 
-        if total_height >= 12.0 and "penthouse_core" not in filtered_rf:
+        omit_ph, omit_ph_reason = should_omit_rooftop_penthouse(total_height, g_dict, fixed_attrs=fixed_attrs)
+        if omit_ph:
+            if "penthouse_core" in filtered_rf:
+                filtered_rf = [rf for rf in filtered_rf if rf != "penthouse_core"]
+                p_fixes.append(f"[屋顶常理] {omit_ph_reason} -> 已移除出屋面机房 penthouse_core")
+        elif total_height >= 12.0 and "penthouse_core" not in filtered_rf:
             if len(filtered_rf) < 5:
                 filtered_rf.append("penthouse_core")
             else:
@@ -261,11 +294,14 @@ def enforce_design_plausibility(
         p_fixes.append("[交通组织] 大型公建(基底>=600m²)补齐北侧后勤/地下车库出入口")
     l_dict["extra_entrances"] = ents[:3]
 
+    omit_ph_ctx, omit_ph_reason_ctx = should_omit_rooftop_penthouse(total_height, g_dict, fixed_attrs=fixed_attrs)
     plausibility_ctx = dict(prog)
     plausibility_ctx.update({
         "building_id": g_dict["building_id"], "building_type": btype,
         "climate_zone": czone, "total_height_m": total_height,
         "plausibility_fixes": p_fixes,
+        "penthouse_omitted": omit_ph_ctx,
+        "penthouse_omitted_reason": omit_ph_reason_ctx,
     })
     return DynCls.model_validate(g_dict), FunctionalLayoutPlan.model_validate(l_dict), plausibility_ctx
 
@@ -300,7 +336,8 @@ def run_dual_review_pipeline_v6(
     mat_catalog_map: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Tuple[BaseModel, FunctionalLayoutPlan, Dict[str, Any], Dict[str, Any]]:
     g0, l0, _ = apply_explicit_fixed_attrs(grammar, layout, fixed_attrs, total_height, mat_catalog_map)
-    g1, l1, cctx, pctx = run_dual_review_pipeline(g0, l0, footprint_xy, total_height, building_type, climate_zone)
+    g1, l1, cctx = enforce_engineering_compliance(g0, l0, footprint_xy, total_height, building_type, climate_zone)
+    g1, l1, pctx = enforce_design_plausibility(g1, l1, footprint_xy, total_height, building_type, climate_zone, fixed_attrs=fixed_attrs)
     g2, l2, exp_meta = apply_explicit_fixed_attrs(g1, l1, fixed_attrs, total_height, mat_catalog_map)
     for w in exp_meta["warnings"]:
         if w not in cctx["pre_fixes"]:

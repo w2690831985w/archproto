@@ -82,6 +82,25 @@ Enable interior generation via `export.build_interior: true` or export **both** 
 
 *`examples/interior_buildings_test.py` & `examples/run_taller_buildings_pipeline_test.py` — 4 taller diverse buildings (12F CBD office, 10F residential, 8F brick culture, 6F R&D industrial): `4/4` zero errors, `100.0/100` compliance & plausibility, `0` empty rooms across `235` rooms, Exterior HQ `6.23 MB` / Lite `0.92 MB`, Interior HQ `10.61 MB` / Lite `1.20 MB`, `pytest` `8/8` passed.*
 
+### Multi-Zone Building Heights & Elevated Skybridges (Vector Regions & Structured Prompts)
+
+ArchProto supports stepped multi-height buildings and **elevated skybridges / suspended corridors** via generalized horizontal level-slicing (`archproto.geometry.height_zones`), eliminating internal seam walls, capping every stepped terrace with roof slabs and exposed-edge parapets, adding structural underside soffit decks/beams for suspended bridges, and supporting disconnected upper towers (`MultiPolygon`):
+
+- **Input Mode 1 — Vector Basemap Drawn Regions (Fine-Grained)**: Draw touching/overlapping sub-regions sharing `bldg_id` (with per-region `height`, optional `base_z > 0.5` for elevated skybridges, `zone_kind`, `zone_id`, `zone_color`, `priority`, `roof_type`) in `buildings_gis`, or supply a separate `inputs.height_zones_gis` layer.
+- **Input Mode 2 — Structured Prompt / Spec (`HeightZoningPlan`)**: Control simple shapes via structured Chinese/English prompts (`parse_height_zoning_prompt`) or YAML/JSON specs (`l_shape`, `polyline`, `overlapping_rects`, `twin_towers_skybridge`, `strip_split`, plus optional `skybridges` attachable to any mode).
+- **Smart Rooftop Penthouse Policy**: Low-rise buildings (`height < 10.5m`, ≤ 2 floors) and high-tech / modern metal-curtain-wall buildings automatically treat elevator/electrical rooms as internal (omitting protruding rooftop `penthouse_core`), while traditional mid/high-rise buildings retain rooftop cores (explicitly overridable via `fixed_attrs.rooftop_penthouse`).
+- **Verified Examples (`examples/zoned_heights_test.py`)**: 10 test buildings across both modes (L-shape two wings, two 1/4-overlapping rectangles, 3-bend & 4-bend polylines, U-shape twin towers, and high-tech twin towers with elevated skybridge `14m..20m`), **fully compatible with `build_interior=True`, transparent glass (`glass_alpha=0.13`), and furniture** (skybridges remain open glass walkways with **zero furniture**). Mode 1 dual-variant pipeline: `5/5` zero errors, `100.0/100` compliance & plausibility, Exterior HQ `6.95 MB` / Lite `1.16 MB` (`8,781 → 23` meshes); Mode 2 structured prompt/spec: `5/5` zero errors; `pytest` `18/18` passed.
+
+| Vector-Drawn Zoned Heights (5 Buildings, Exterior) | Vector-Drawn Zoned Heights (Transparent Glass + Interior, Open Skybridge) |
+| :---: | :---: |
+| ![Zoned Heights Vector Exterior](docs/images/showcase_zoned_heights_vector.png) | ![Zoned Heights Transparent Interior](docs/images/showcase_zoned_heights_interior.png) |
+| *Chrome WebGL render of `mode1_vector_exported/tiles_hq/tile_chunk_00.glb` — L-shape, 1/4-overlapping rectangles, 4-bend zigzag, U-shape twin towers, and high-tech twin towers with elevated skybridge (`base_z=14m..20m`).* | *Chrome WebGL render of `tiles_interior_hq/tile_chunk_00.glb` — Transparent glass (`glass_alpha=0.13`) revealing furnished rooms across high towers & low stepped wings, with the elevated skybridge kept open and furniture-free.* |
+
+| Structured Prompt / Spec Zoned Heights (5 Buildings) | High-Tech Twin Towers + Elevated Skybridge (Internal MEP Roof) |
+| :---: | :---: |
+| ![Zoned Heights Prompt Showcase](docs/images/showcase_zoned_heights_prompt.png) | ![High-Tech Twin Towers Skybridge](docs/images/showcase_skybridge_twins.png) |
+| *Chrome WebGL render of `mode2_prompt_showcase.glb` — Generated from Chinese structured prompts & `HeightZoningPlan` specs (L-shape, 3-bend & 4-bend polylines, 1/4-overlapping rectangles, twin towers + skybridge).* | *Chrome WebGL close-up of `prompt_05_skybridge_twins.glb` — Asymmetric 28 m / 24 m towers linked by a 14 m–20 m glazed skybridge with underside soffit deck/beams and clean high-tech roofs (no protruding rooftop penthouse).* |
+
 ## Quick Start
 
 ```bash
@@ -220,6 +239,26 @@ Licensed under the [Apache License 2.0](LICENSE). All default PBR textures are p
 | ![室内高透预览](docs/images/showcase_interior_transparent.png) | ![4 栋高层含内构建筑](docs/images/showcase_taller_interior.png) |
 
 *`examples/interior_buildings_test.py` 与 `examples/run_taller_buildings_pipeline_test.py` — 4 栋高层不同类型建筑（12 层 CBD 写字楼、10 层高层住宅、8 层红砖文化楼、6 层研发厂房）：`4/4` 零报错、双核验收 `100.0/100`、`235` 间房间 `0` 空房；无内构 HQ `6.23 MB` / Lite `0.92 MB`，有内构 HQ `10.61 MB` / Lite `1.20 MB`，`pytest` `8/8` 通过。*
+
+### 建筑分区域不同高度与悬空连廊（矢量分区 + 结构化提示词）
+
+通过广义水平等高面切片引擎（`archproto.geometry.height_zones`）支持单栋建筑不同区域设定不同高度及**悬空连廊**，自动消除内部交界墙，为每个退台铺设屋顶楼板与外露边女儿墙，为悬空连廊底面铺设结构底板与钢梁，并完整兼容透明玻璃内构与家具（**悬空连廊保持通透玻璃通道，不放家具**）：
+
+- **输入方式一：底面矢量图画区域（精细控制）**：在 `buildings_gis` 中绘制共享 `bldg_id` 的多区域（或配置 `inputs.height_zones_gis`），支持 `base_z > 0.5` 定义 `[base_z, height]` 悬空连廊以及 `zone_kind`、`zone_color`、`priority`、`roof_type`。
+- **输入方式二：结构化提示词 / 规格**：支持 `HeightZoningPlan`（`l_shape`、`polyline`、`overlapping_rects`、`twin_towers_skybridge`、`strip_split` 及任意模式附加 `skybridges`）与中英文结构化提示词解析（`parse_height_zoning_prompt`）。
+- **屋顶电梯/配电房智能过滤**：低层建筑（`height < 10.5m`，≤ 2 层）与高科技/现代金属幕墙建筑默认不放突出屋顶的 `penthouse_core`（视为内置机房/无机房电梯），传统砖石多层/高层建筑照常保留。
+
+| 底面矢量图分区 5 栋总览（外观版） | 底面矢量图分区 5 栋总览（高透内构版，悬空连廊无家具） |
+| :---: | :---: |
+| ![矢量分区高度外观](docs/images/showcase_zoned_heights_vector.png) | ![矢量分区高度内构](docs/images/showcase_zoned_heights_interior.png) |
+| *Chrome WebGL 实渲染 `tiles_hq/tile_chunk_00.glb` — L 型两段、1/4 重叠矩形、四折红砖折线、U 型合院双塔及高科技双塔悬空连廊（`base_z=14m..20m`）。* | *Chrome WebGL 实渲染 `tiles_interior_hq/tile_chunk_00.glb` — 高透玻璃（`glass_alpha=0.13`）展示高塔与低区退台翼满铺房间家具，右侧悬空连廊通透无家具。* |
+
+| 结构化提示词 / 规格 5 栋总览 | 高科技双塔悬空连廊特写（内置机房洁净屋面） |
+| :---: | :---: |
+| ![结构化提示词分区高度](docs/images/showcase_zoned_heights_prompt.png) | ![高科技双塔悬空连廊](docs/images/showcase_skybridge_twins.png) |
+| *Chrome WebGL 实渲染 `mode2_prompt_showcase.glb` — 由中文结构化提示词与 `HeightZoningPlan` 直接驱动生成（L 型、三折/四折折线、1/4 重叠矩形、双塔悬空连廊）。* | *Chrome WebGL 实渲染 `prompt_05_skybridge_twins.glb` — 28 m / 24 m 不等高双塔 + 14 m–20 m 悬空连廊（含底面结构梁板），高科技屋面无突出配电房。* |
+
+*`examples/zoned_heights_test.py` — 两种输入共 10 栋测试建筑：方式一双版本管线 `5/5` 零报错、`100.0/100` 合规与合理性、外观 HQ `6.95 MB` / Lite `1.16 MB`；`pytest` `18/18` 全部通过。*
 
 ## 快速开始
 

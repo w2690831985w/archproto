@@ -73,20 +73,24 @@ class HeuristicBackend(LLMBackend):
             ]
 
         extra_ent, atts, rfeats = [], [], []
+        is_hightech = style in ("cyber_dark", "sunny_modern_cbd") or any(
+            k in prompt.lower() for k in ("科技", "高科技", "赛博", "未来", "无机房", "cyber", "high-tech", "sleek")
+        )
+        need_penthouse = (h >= 10.5) and (not is_hightech)
         if btype == "industrial":
             extra_ent.append({"entrance_type": "garage_loading_gate", "edge_dir": "E", "along_ratio": 0.5, "garage_subtype": "loading_fire"})
             atts.append({"attachment_type": "exterior_staircase", "edge_dir": "W", "along_ratio": 0.5, "height_ratio": 0.55})
-            rfeats = ["penthouse_core", "hvac_cooling", "solar_array", "roof_skylight"]
+            rfeats = (["penthouse_core"] if need_penthouse else []) + ["hvac_cooling", "solar_array", "roof_skylight"]
         elif btype == "public":
             if "招牌" in prompt:
                 atts.append({"attachment_type": "vertical_signboard", "edge_dir": "S", "along_ratio": 0.80, "height_ratio": 0.35})
             if "观景盒" in prompt:
                 atts.append({"attachment_type": "cantilever_glass_box", "edge_dir": "S", "along_ratio": 0.62, "height_ratio": 0.52})
-            rfeats = ["penthouse_core", "hvac_cooling"]
+            rfeats = (["penthouse_core"] if need_penthouse else []) + (["hvac_cooling"] if h >= 12.0 else [])
             if "塔尖" in prompt and h >= 24.0:
                 rfeats.append("landmark_spire")
         else:
-            rfeats = ["penthouse_core"]
+            rfeats = ["penthouse_core"] if need_penthouse else []
 
         grammar_dict = {
             "building_id": case["id"],
